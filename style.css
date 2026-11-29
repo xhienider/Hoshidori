@@ -3410,3 +3410,27 @@ a { color: var(--blue-bright); }
 @media (max-width: 700px) {
   .team-mini-preset-menu { position: fixed; top: calc(var(--nav-h) + 52px); left: 10px; right: 10px; width: auto; }
 }
+
+/* ---- About / Credits (Help menu) ---- */
+.content-body { max-width: 720px; margin: 0 auto; padding: 4px 4px 40px; font-size: 15px; line-height: 1.7; color: var(--text-dim); }
+.content-body p { margin: 0 0 14px; }
+.content-body b { color: var(--text); font-weight: 600; }
+.content-body h2 {
+  margin: 26px 0 8px;
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--orange);
+}
+.content-body ul { margin: 0 0 14px; padding-left: 20px; }
+.content-body li + li { margin-top: 8px; }
+.content-lead { font-size: 20px; color: var(--text); }
+.content-lead b { color: var(--orange); }
+.content-signoff { margin-top: 26px !important; padding: 16px 18px; background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--orange); border-radius: 8px; color: var(--text); }
+.content-note { margin-top: 26px !important; font-size: 12.5px; color: var(--text-faint); }
+.credits-list { list-style: none; padding: 0 !important; display: flex; flex-direction: column; gap: 12px; }
+.credits-list li { margin: 0 !important; padding: 16px 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+.credits-name { font-family: var(--font-display); font-size: 18px; color: var(--text); }
+.credits-why { font-size: 14px; color: var(--text-dim); margin-top: 2px; }

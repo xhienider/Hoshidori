@@ -14,7 +14,8 @@
     "Presets no longer save a song: load your teams one after another and they're all scored on the same song.",
     "<a href=\"#compare\">Compare</a> rebuilt: your Builder team or any preset on each side, the same tabs as the Team Builder, a Team A / Team B difference on every line, and an \"Assume Yellow 10% on every song\" option.",
     "<a href=\"#boards\">Holomem Boards</a> (Roster menu) replaces the Materials Tracker and the Board Manager: one place for every holomem's boards in all four colours, your materials, and her Green and Yellow effects. Boards you entered in the Board Manager were added to it automatically.",
-    "Long explanations now fold away under \"How is this calculated?\"."
+    "Long explanations now fold away under \"How is this calculated?\".",
+    "New <a href=\"#about\">About</a> and <a href=\"#credits\">Credits</a> pages in the Help menu."
    ]
   },
   {

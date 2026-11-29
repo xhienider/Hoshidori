@@ -5,6 +5,7 @@ import { readTrackerAccount, trackerCharacterIds, trackerAreaPositions, syncArea
 import { openRankPage } from './js/rankPage.js';
 import { openFaqFromHash } from './js/faqPage.js';
 import { openWhatsNew, initWhatsNew } from './js/whatsNew.js';
+import { openAboutPage, openCreditsPage } from './js/aboutPage.js';
 import { renderEventPanel, currentPanelEvent, loadEvents, eventPointsSummary } from './js/eventPage.js';
 import { autoScore } from './js/eventCalc.js';
 import { openChallengePage } from './js/challengePage.js';
@@ -2331,6 +2332,8 @@ const PAGE_OPENERS = {
   backup: () => openDataTransfer(),
   faq: () => openFaqFromHash(),
   'whats-new': () => openWhatsNew(),
+  about: () => openAboutPage(),
+  credits: () => openCreditsPage(),
 };
 // Old addresses that are now Builder tabs.
 const ROUTE_ALIASES = {
