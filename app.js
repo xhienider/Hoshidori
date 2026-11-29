@@ -4917,6 +4917,17 @@ const COMPARE_TAB_KEY = 'hoshidori_compare_tab';
 // Which team each side shows: {kind: 'builder'} | {kind: 'preset', name, savedAt}. Kept while the site is open.
 const compareSides = { a: { kind: 'builder' }, b: null };
 let compareApi = null; // set while the Compare page is open (lets the router switch its tab)
+// "Assume Yellow 10% on every song" (both teams): replaces each side's own Yellow in the Unit Score and
+// Challenge Live. Skill Coverage / Events / Song Ranking scores already assume the 10% cap.
+const COMPARE_YELLOW10_KEY = 'hoshidori_compare_yellow10';
+function readCompareYellow10() {
+  try {
+    return localStorage.getItem(COMPARE_YELLOW10_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+let compareYellow10 = readCompareYellow10();
 
 function readCompareTab() {
   try {
@@ -5051,6 +5062,11 @@ function openCompareSidePicker(side, onDone) {
 }
 
 function renderCompareSide(side, resolved, onChange) {
+  const yellowNote = compareYellow10
+    ? 'Yellow: 10% assumed on every song (the Compare setting).'
+    : resolved?.isBuilder
+      ? 'Yellow: the Builder\u2019s own setting for the song.'
+      : 'Yellow: Board Manager value for the song (presets don\u2019t keep a song-specific figure).';
   const col = document.createElement('div');
   col.className = 'cmp-side cmp-side-' + side;
   const head = document.createElement('div');
@@ -5096,12 +5112,10 @@ function renderCompareSide(side, resolved, onChange) {
   };
   col.appendChild(rowFor(c.leaderCard, team.leader, 'Leader'));
   c.unit.forEach((u, i) => col.appendChild(rowFor(u.card, team.unit[i], u.card.cardSubtitle || 'Member')));
-  if (!resolved.isBuilder) {
-    const note = document.createElement('div');
-    note.className = 'cmp-side-note';
-    note.textContent = 'Yellow: Board Manager value for the song (presets don’t keep a song-specific figure).';
-    col.appendChild(note);
-  }
+  const note = document.createElement('div');
+  note.className = 'cmp-side-note';
+  note.textContent = yellowNote;
+  col.appendChild(note);
   return col;
 }
 
@@ -5178,6 +5192,23 @@ function openComparePage(initialTab = null) {
       render();
     };
     tools.appendChild(swap);
+    const y10 = document.createElement('label');
+    y10.className = 'coverage-toggle cmp-yellow10';
+    y10.title = 'Both teams get the Yellow cap (10%) in the Unit Score and Challenge Live, whatever their boards or manual figures say. Skill Coverage, Events and Song Ranking scores already assume 10%.';
+    const y10Box = document.createElement('input');
+    y10Box.type = 'checkbox';
+    y10Box.checked = compareYellow10;
+    y10Box.onchange = () => {
+      compareYellow10 = y10Box.checked;
+      try {
+        localStorage.setItem(COMPARE_YELLOW10_KEY, compareYellow10 ? '1' : '0');
+      } catch {
+        /* not remembered */
+      }
+      render();
+    };
+    y10.append(y10Box, document.createTextNode(' Assume Yellow 10% on every song'));
+    tools.appendChild(y10);
     mid.appendChild(tools);
 
     const tabs = document.createElement('div');
@@ -5264,8 +5295,9 @@ function renderCompareUnit(body, { A, B }) {
   const panel = document.createElement('div');
   panel.className = 'panel';
   body.appendChild(panel);
-  const usA = computeUnitScoreBreakdown(A.computed, { quiet: true });
-  const usB = computeUnitScoreBreakdown(B.computed, { quiet: true });
+  const yellowOpt = compareYellow10 ? { yellowPercent: 10 } : {};
+  const usA = computeUnitScoreBreakdown(A.computed, { quiet: true, ...yellowOpt });
+  const usB = computeUnitScoreBreakdown(B.computed, { quiet: true, ...yellowOpt });
   const pA = computeComparePower(A.team, A.computed);
   const pB = computeComparePower(B.team, B.computed);
   const pctF = (v) => (v == null ? '—' : `${(v / 10).toFixed(1)}%`);
@@ -5294,7 +5326,7 @@ function renderCompareUnit(body, { A, B }) {
   );
   panel.appendChild(
     makeHowNote(
-      'Same formulas as the Team Builder’s Unit tab. Score Bonus lines are percentage points, so their difference is shown in points. Unit Score and Holomem Board Bonus depend on the song bar’s song (singer-only Red nodes, Yellow). The Builder team uses its own Green/Yellow settings; a preset uses its saved Green setting and the Board Manager’s Yellow for the song.'
+      'Same formulas as the Team Builder’s Unit tab. Score Bonus lines are percentage points, so their difference is shown in points. Unit Score and Holomem Board Bonus depend on the song bar’s song (singer-only Red nodes, Yellow). The Builder team uses its own Green/Yellow settings; a preset uses its saved Green setting and the Board Manager’s Yellow for the song — unless “Assume Yellow 10% on every song” is ticked, which gives both teams 10%.'
     )
   );
 }
@@ -5527,6 +5559,7 @@ async function renderCompareChallenge(body, { A, B, isAlive }) {
   } catch {
     settings = normalizeChallengeSettings(null);
   }
+  if (compareYellow10) settings = { ...settings, yellow: 'max' };
   const floors = tower.floors;
   const sides = [A, B].map((side) => ({
     side,
@@ -5538,7 +5571,7 @@ async function renderCompareChallenge(body, { A, B, isAlive }) {
   const intro = document.createElement('div');
   intro.className = 'estimate-note cmp-intro';
   intro.innerHTML = `Same rules as the Team Builder’s <a href="#builder/challenge">Challenge Live tab</a> (Yellow: ${
-    settings.yellow === 'max' ? 'max 10%' : 'Board Manager'
+    settings.yellow === 'max' ? (compareYellow10 ? '10% assumed' : 'max 10%') : 'Board Manager'
   }${settings.cleared ? ` · cleared up to Stage ${settings.cleared}` : ''}). Counts and the list cover Stages you haven’t cleared.`;
   panel.appendChild(intro);
   const status = document.createElement('div');

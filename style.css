@@ -3478,7 +3478,8 @@ header.masthead {
 .cmp-member-sub { font-size: 11.5px; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cmp-side-note { font-size: 11.5px; color: var(--text-faint); margin-top: 4px; }
 .cmp-middle { min-width: 0; }
-.cmp-tools { display: flex; justify-content: center; margin-bottom: 8px; }
+.cmp-tools { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 8px 20px; margin-bottom: 8px; }
+.cmp-yellow10 { font-size: 13px; color: var(--text-dim); cursor: pointer; }
 .cmp-body .panel + .panel { margin-top: 16px; }
 
 .cmp-table { width: 100%; border-collapse: collapse; font-size: 13px; }
