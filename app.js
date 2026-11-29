@@ -6,6 +6,7 @@ import { openRankPage } from './js/rankPage.js';
 import { openFaqFromHash } from './js/faqPage.js';
 import { openWhatsNew, initWhatsNew } from './js/whatsNew.js';
 import { openAboutPage, openCreditsPage } from './js/aboutPage.js';
+import { openHowToUse } from './js/howToUse.js';
 import { renderEventPanel, currentPanelEvent, loadEvents, eventPointsSummary } from './js/eventPage.js';
 import { autoScore } from './js/eventCalc.js';
 import { openChallengePage } from './js/challengePage.js';
@@ -1370,7 +1371,7 @@ function openGreenBonusCalculator(currentRedBonus, currentBlueBonus, onCalculate
 
   const desc = document.createElement('div');
   desc.className = 'green-bonus-desc';
-  desc.textContent = 'Enter the Holomem Board Bonus shown in the Unit Score after the Song Selection screen.';
+  desc.textContent = 'Enter the Holomem Board Bonus shown in the Unit Score.';
   box.appendChild(desc);
 
   const currentLine = document.createElement('div');
@@ -2332,6 +2333,7 @@ const PAGE_OPENERS = {
   backup: () => openDataTransfer(),
   faq: () => openFaqFromHash(),
   'whats-new': () => openWhatsNew(),
+  'how-to-use': () => openHowToUse(),
   about: () => openAboutPage(),
   credits: () => openCreditsPage(),
 };
@@ -3900,7 +3902,7 @@ function renderPowerRow(computed) {
     'Green Bonus',
     greenWrap,
     createInfoIcon(
-      'Two sources. Manual: click Calculate, enter the Holomem Board Bonus shown in the Unit Score after the Song Selection screen, and the difference from this site\u2019s live Red+Blue total is used as Green (stays fixed until you recalculate). Holomem Boards: computed live from the Green boards entered on the Holomem Boards page (Roster menu) - every holomem\u2019s Green stat nodes plus the gen boost your members receive - so it only matches the game once those boards are entered.',
+      'Two sources. Manual: click Calculate, enter the Holomem Board Bonus shown in the Unit Score, and the difference from this site\u2019s live Red+Blue total is used as Green (stays fixed until you recalculate). Holomem Boards: computed live from the Green boards entered on the Holomem Boards page (Roster menu) - every holomem\u2019s Green stat nodes plus the gen boost your members receive - so it only matches the game once those boards are entered.',
       'images/help/holomem_board_bonus_reference.webp'
     ),
     true
