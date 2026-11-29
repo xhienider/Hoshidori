@@ -3,7 +3,8 @@ import { evaluateLeaderCondition, resolveEffectRecipients } from './js/skillEngi
 import { openMaterialsPage } from './js/materialsPage.js';
 import { readTrackerAccount, trackerCharacterIds, trackerAreaPositions, syncAreaIntoSet, migrateGreenYellowStorage } from './js/materials.js';
 import { openRankPage } from './js/rankPage.js';
-import { openFaqPage, openFaqFromHash } from './js/faqPage.js';
+import { openFaqFromHash } from './js/faqPage.js';
+import { openWhatsNew, initWhatsNew } from './js/whatsNew.js';
 import { renderEventPanel, currentPanelEvent, loadEvents, eventPointsSummary } from './js/eventPage.js';
 import { autoScore } from './js/eventCalc.js';
 import { openChallengePage } from './js/challengePage.js';
@@ -2200,6 +2201,62 @@ function renderSongBar(computed) {
   }
 }
 
+/** "Presets ▾" in the compact team bar: load a saved team from any tab without scrolling up. */
+function renderTeamMiniPresets() {
+  const wrap = document.createElement('div');
+  wrap.className = 'team-mini-presets';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'team-mini-preset-btn';
+  btn.textContent = 'Presets \u25be';
+  btn.setAttribute('aria-expanded', 'false');
+  const menu = document.createElement('div');
+  menu.className = 'team-mini-preset-menu';
+  menu.hidden = true;
+  const fill = () => {
+    menu.innerHTML = '';
+    const presets = loadPresetsFromStorage();
+    if (!presets.length) {
+      const empty = document.createElement('div');
+      empty.className = 'team-mini-preset-empty';
+      empty.textContent = 'No saved presets yet.';
+      menu.appendChild(empty);
+    }
+    for (const preset of presets) {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'team-mini-preset-item';
+      const loaded = `${preset.savedAt}|${preset.name}` === lastLoadedPresetKey;
+      item.innerHTML = `<span class="team-mini-preset-name">${escapeHtml(preset.name)}${loaded ? ' <span class="team-mini-preset-tag">loaded</span>' : ''}</span><span class="team-mini-preset-sub">${escapeHtml(presetSummaryLine(preset))}</span>`;
+      item.onclick = () => {
+        menu.hidden = true;
+        const y = window.scrollY; // stay where the player was reading (re-rendering can jump the page)
+        applyPreset(preset);
+        requestAnimationFrame(() => window.scrollTo(0, y));
+      };
+      menu.appendChild(item);
+    }
+    const manage = document.createElement('button');
+    manage.type = 'button';
+    manage.className = 'team-mini-preset-manage';
+    manage.textContent = 'Save or manage presets\u2026';
+    manage.onclick = () => {
+      menu.hidden = true;
+      openPresetsPanel();
+    };
+    menu.appendChild(manage);
+  };
+  btn.onclick = (e) => {
+    e.stopPropagation();
+    const open = menu.hidden;
+    if (open) fill();
+    menu.hidden = !open;
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  };
+  wrap.append(btn, menu);
+  return wrap;
+}
+
 /** Compact team bar under the menu, shown once the full team row has scrolled away, so a card
  *  can be swapped (tap a portrait) while looking at any tab. */
 function renderTeamMini(computed = lastComputed) {
@@ -2248,6 +2305,7 @@ function renderTeamMini(computed = lastComputed) {
     scoreEl.innerHTML = `<span class="team-mini-score-label">Unit Score</span> ${score.toLocaleString()}`;
     info.appendChild(scoreEl);
   }
+  info.appendChild(renderTeamMiniPresets());
   const up = document.createElement('button');
   up.type = 'button';
   up.className = 'team-mini-up';
@@ -2272,6 +2330,7 @@ const PAGE_OPENERS = {
   activity: () => openCharacterActivityView(),
   backup: () => openDataTransfer(),
   faq: () => openFaqFromHash(),
+  'whats-new': () => openWhatsNew(),
 };
 // Old addresses that are now Builder tabs.
 const ROUTE_ALIASES = {
@@ -2407,7 +2466,14 @@ function setupSiteNav() {
     if (!nav.contains(e.target)) closeNavMenus();
   });
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closeNavMenus();
+    if (e.key === 'Escape') {
+      closeNavMenus();
+      for (const m of document.querySelectorAll('.team-mini-preset-menu')) m.hidden = true;
+    }
+  });
+  document.addEventListener('click', (e) => {
+    if (e.target.closest('.team-mini-presets')) return;
+    for (const m of document.querySelectorAll('.team-mini-preset-menu')) m.hidden = true;
   });
 
   // A page closed by itself -> the address goes back to the Builder, and the menu updates.
@@ -4080,7 +4146,9 @@ function buildPresetFromCurrentState(name) {
   };
 }
 
+let lastLoadedPresetKey = null; // which preset was loaded last (marked in the team bar's Presets list)
 function applyPreset(preset) {
+  lastLoadedPresetKey = `${preset.savedAt}|${preset.name}`;
   state.leader = { ...preset.leader };
   state.unit = preset.unit.map((u) => ({ ...u }));
   // The song bar keeps its song: older presets' songId, manual Yellow and Yellow source (song-specific)
@@ -6873,6 +6941,7 @@ async function main() {
   await loadData();
   await loadRosterBoards();
   setupSiteNav();
+  initWhatsNew(document.getElementById('whats-new-btn'));
   renderSelectionRow();
   const startRoute = parseRoute(location.hash);
   setTab(startRoute?.page === 'builder' && startRoute.tab ? startRoute.tab : state.activeTab, { updateHash: false });

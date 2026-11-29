@@ -1,0 +1,59 @@
+{
+ "version": 1,
+ "entries": [
+  {
+   "id": "2026-11-29-layout",
+   "date": "2026-11-29",
+   "title": "A new layout for Hoshidori",
+   "items": [
+    "A menu on every page: <b>Team Builder</b>, <b>Compare</b>, <b>Roster</b>, <b>Library</b> and <b>Help</b>. Every page now has its own link you can bookmark or share.",
+    "<b>Team Builder</b>: Unit, Skill Coverage, Events, Challenge Live and Song Ranking are now tabs under your team. Change a card and see the effect without leaving the tab.",
+    "<b>Song bar</b>: pick the song and difficulty once for Unit, Skill Coverage and Events. It also shows whether your leader sings the song (her singer-only Red nodes count only if she does).",
+    "<b>Use</b> buttons in Song Ranking and in a Challenge Live Stage put that song in the song bar and open the Unit tab.",
+    "Scroll down and a compact team bar appears under the menu, so you can swap a card or load a saved preset from any tab.",
+    "Presets no longer save a song: load your teams one after another and they're all scored on the same song.",
+    "<a href=\"#compare\">Compare</a> rebuilt: your Builder team or any preset on each side, the same tabs as the Team Builder, a Team A / Team B difference on every line, and an \"Assume Yellow 10% on every song\" option.",
+    "<a href=\"#boards\">Holomem Boards</a> (Roster menu) replaces the Materials Tracker and the Board Manager: one place for every holomem's boards in all four colours, your materials, and her Green and Yellow effects. Boards you entered in the Board Manager were added to it automatically.",
+    "Long explanations now fold away under \"How is this calculated?\"."
+   ]
+  },
+  {
+   "id": "2026-11-29-move",
+   "date": "2026-11-29",
+   "title": "Hoshidori moved to hoshidori.gg",
+   "items": [
+    "<a href=\"#backup\">Backup &amp; Transfer</a> (Help menu) copies your presets, boards and settings from the old site address, or from one device to another. Your saved data stays in your browser."
+   ]
+  },
+  {
+   "id": "2026-11-28-r064",
+   "date": "2026-11-28",
+   "title": "New Red node and event countdown",
+   "items": [
+    "The new 3★ Red node (Active Skill Activation Rate UP 10% to all, while that holomem leads) is on every board. It's included in the \"Full Bonus\" Red presets, and the Red Star Cube it costs is in the materials list.",
+    "Event Points: a countdown to the end of the ranking, the Live Boosts you'll have by then, and how many extra boosts reach a target.",
+    "Card picker: an \"Event Holomems\" filter shows the current event's cards first.",
+    "Fixes: skill activation chance is capped at 100%; some 3★/4★ special skills were counted with a bonus they don't have."
+   ]
+  },
+  {
+   "id": "2026-11-26-green",
+   "date": "2026-11-26",
+   "title": "Green boards help every unit",
+   "items": [
+    "Green stat nodes now count for every performing member of any unit, as in the game — not only for the holomem whose board it is.",
+    "New FAQ answer: every board node, by colour."
+   ]
+  },
+  {
+   "id": "2026-11-25-christmas",
+   "date": "2026-11-25",
+   "title": "Christmas cards and Challenge Live",
+   "items": [
+    "New cards: Miko, Luna, Ina and Shiori (Christmas), plus 5 new songs.",
+    "Challenge Live: every Stage with its Target Score, your rating and the best song to clear it with your team.",
+    "Event Points: the Joyful Twinkle Night event, and announced upcoming events so you can test a team before an event opens."
+   ]
+  }
+ ]
+}
