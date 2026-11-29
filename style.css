@@ -3538,3 +3538,15 @@ header.masthead {
   .cmp-pct { display: none; }
   .cmp-table td:first-child { min-width: 92px; }
 }
+
+/* Holomem Boards: Green / Yellow effects under the holomem's materials table (Roster merge) */
+.mat-effects { margin-top: 14px; padding-top: 6px; border-top: 1px solid var(--line); }
+/* Holomem Boards on phones / narrow windows: list, board and summary stacked, page scrolls */
+@media (max-width: 860px) {
+  .gy-manager-page:has(.materials-layout) { overflow-y: auto; padding: 14px; display: block; }
+  .gy-manager-page:has(.materials-layout) .compare-page-header { position: static; }
+  .gy-manager-layout.materials-layout { display: flex; flex-direction: column; overflow: visible; min-height: 0; }
+  .materials-layout .gy-char-panel { max-height: 42vh; overflow-y: auto; }
+  .materials-layout .gy-diagram-panel,
+  .materials-layout .gy-summary-panel { overflow: visible; border-left: none; border-right: none; border-top: 1px solid var(--line); }
+}

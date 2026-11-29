@@ -155,7 +155,7 @@ export async function openChallengePage(ctx) {
     yellowGroup.appendChild(el('div', 'ca-control-label', 'Yellow board bonus'));
     const seg = el('div', 'challenge-seg');
     for (const [key, label, title] of [
-      ['board', 'Board Manager', "Each song's Yellow from your Board Manager boards"],
+      ['board', 'Holomem Boards', "Each song's Yellow from the boards on the Holomem Boards page"],
       ['max', 'Max 10%', 'Assume the 10% cap on every song'],
     ]) {
       const b = el('button', 'difficulty-btn' + (settings.yellow === key ? ' active' : ''), label);

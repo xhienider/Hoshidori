@@ -1,12 +1,15 @@
 /**
- * Materials Tracker page - the player's real account boards (every holomem,
- * all 4 colors) and the Cubes / Hexas they've cost.
+ * Holomem Boards page (was "Materials Tracker") - the player's real account boards
+ * (every holomem, all 4 colors), the Cubes / Hexas they've cost, and - since the
+ * Roster merge (2026-11-29) - the Green / Yellow effects and Yellow connector picks
+ * that used to live on the separate Board Manager page.
  *
- * Standalone on purpose (for now): it loads its own data
- * (data/board_materials.json) and keeps its own saved record under
- * localStorage[STORAGE_KEY], separate from the Team Builder's per-preset
- * boardSelections and the Board Manager's greenYellowBoardSelections.
- * Integration with those is a later step (see PROJECT_STATUS.md).
+ * Its record (localStorage[STORAGE_KEY]) is the ONE place boards are saved. The
+ * Team Builder reads Green / Yellow from it (app.js applyRosterAccount); Red / Blue
+ * stay the Builder's / presets' own. app.js passes ctx:
+ *   onChange(account)                        - after every save (Builder re-scores)
+ *   renderEffects(container, characterId, {setContentConnector, refresh})
+ *                                            - the Green / Yellow effects panel
  *
  * All the math lives in js/materials.js; this file is DOM only.
  */
@@ -115,19 +118,19 @@ function el(tag, className, text) {
   return e;
 }
 
-export async function openMaterialsPage() {
+export async function openMaterialsPage(ctx = {}) {
   const overlay = el('div', 'gy-manager-page');
   document.body.appendChild(overlay);
   document.body.style.overflow = 'hidden';
 
   const header = el('div', 'compare-page-header');
   const titleWrap = el('div');
-  titleWrap.appendChild(el('div', 'board-editor-title', 'Materials Tracker'));
+  titleWrap.appendChild(el('div', 'board-editor-title', 'Holomem Boards'));
   titleWrap.appendChild(
     el(
       'div',
       'board-editor-subtitle',
-      'Copy each holomem’s unlocked nodes from the game once - no reset needed. Spent + what you hold = everything you’ve earned. Saved in this browser; use Export to back it up.'
+      'Copy each holomem’s unlocked nodes from the game once - no reset needed. The Team Builder uses the Green and Yellow boards entered here; Red and Blue can be pulled into a team with "Sync Red/Blue". Spent + what you hold = everything you’ve earned. Saved in this browser.'
     )
   );
   header.appendChild(titleWrap);
@@ -174,6 +177,7 @@ export async function openMaterialsPage() {
 
   const save = () => {
     statusMessage = writeAccount(account) ? '' : 'Could not save - browser storage is unavailable. Use Export to keep your data.';
+    ctx.onChange?.(account);
   };
   const unlockedOf = (characterId) => new Set(account.boards[characterId] || []);
   const setUnlocked = (characterId, set) => {
@@ -410,6 +414,20 @@ export async function openMaterialsPage() {
       }
       rightPanel.appendChild(t);
       rightPanel.appendChild(el('div', 'estimate-note', `${fmt(pts)} board points spent on this holomem.`));
+      if (ctx.renderEffects) {
+        const effects = el('div', 'mat-effects');
+        rightPanel.appendChild(effects);
+        const characterId = selectedCharacterId;
+        ctx.renderEffects(effects, characterId, {
+          setContentConnector: (sel) => {
+            if (sel) account.connectors[characterId] = sel;
+            else delete account.connectors[characterId];
+            save();
+            renderRight();
+          },
+          refresh: () => renderRight(),
+        });
+      }
     }
 
     rightPanel.appendChild(el('div', 'board-group-label', 'Account Materials'));
@@ -475,7 +493,7 @@ export async function openMaterialsPage() {
       const blob = new Blob([JSON.stringify(account, null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `hoshidori-materials-${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = `hoshidori-boards-${new Date().toISOString().slice(0, 10)}.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -495,6 +513,7 @@ export async function openMaterialsPage() {
         const imported = normalizeAccount(JSON.parse(await file.text()), boardMaterials);
         account.boards = imported.boards;
         account.held = imported.held;
+        account.connectors = imported.connectors;
         save();
         statusMessage = statusMessage || `Imported ${Object.keys(imported.boards).length} holomems from ${file.name}.`;
       } catch {
@@ -513,6 +532,7 @@ export async function openMaterialsPage() {
       clearAllArmed = false;
       account.boards = {};
       account.held = {};
+      account.connectors = {};
       save();
       renderAll();
     };

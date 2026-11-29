@@ -1,7 +1,7 @@
 import { resolveMemberStats, getStatRoles, getSkillLevel, SKILL_LEVEL_TYPES } from './js/statEngine.js';
 import { evaluateLeaderCondition, resolveEffectRecipients } from './js/skillEngine.js';
 import { openMaterialsPage } from './js/materialsPage.js';
-import { readTrackerAccount, trackerCharacterIds, trackerAreaPositions, syncAreaIntoSet } from './js/materials.js';
+import { readTrackerAccount, trackerCharacterIds, trackerAreaPositions, syncAreaIntoSet, migrateGreenYellowStorage } from './js/materials.js';
 import { openRankPage } from './js/rankPage.js';
 import { openFaqPage, openFaqFromHash } from './js/faqPage.js';
 import { renderEventPanel, currentPanelEvent, loadEvents, eventPointsSummary } from './js/eventPage.js';
@@ -264,58 +264,43 @@ async function loadData() {
 }
 
 // ---------------------------------------------------------------------------
-// Board Manager persistence. Green/Yellow boards (and Yellow's own bridge
-// connector choices) are ROSTER-WIDE, not team-specific, so they're saved on
-// their own - never inside unit presets (a preset only records which source
-// Green/Yellow use; see greenSourceOf/yellowSourceOf). Saved on every
-// recompute() - every Board Manager edit, sync and connector change already
-// calls it - and loaded once at startup.
+// Green / Yellow boards (Roster merge, 2026-11-29). The one boards record is the
+// Holomem Boards page's (js/materials.js, localStorage 'hoshidori_materials_v1':
+// node ids per holomem, all 4 colours, + Yellow's own connector picks). The
+// engine keeps working on "x,y" position Sets, so applyRosterAccount() derives
+// state.greenYellowBoardSelections / greenYellowConnectSelections from the record
+// at startup and after every edit there. The old Board Manager record
+// ('hoshidori_gy_boards_v1') is merged in once (union) by migrateGreenYellowStorage.
+// Red/Blue are NOT taken from the record: the Team Builder and presets keep their own.
 // ---------------------------------------------------------------------------
-const GY_BOARDS_STORAGE_KEY = 'hoshidori_gy_boards_v1';
-
-function loadGreenYellowBoards() {
+let rosterBoardMaterials = null;
+async function loadRosterBoards() {
   try {
-    const raw = JSON.parse(localStorage.getItem(GY_BOARDS_STORAGE_KEY) || 'null');
-    if (!raw || typeof raw !== 'object') return;
-    for (const [characterId, positions] of Object.entries(raw.boards || {})) {
-      if (!DATA.boardCategories?.[characterId] || !Array.isArray(positions)) continue;
-      state.greenYellowBoardSelections[characterId] = new Set(positions.filter((p) => typeof p === 'string' && /^-?\d+,-?\d+$/.test(p)));
-    }
-    for (const [characterId, sel] of Object.entries(raw.connectors || {})) {
-      if (DATA.boardCategories?.[characterId] && sel && typeof sel === 'object') state.greenYellowConnectSelections[characterId] = sel;
-    }
+    rosterBoardMaterials = await loadTrackerBoardMaterials();
   } catch {
-    /* corrupt or unavailable storage - start empty */
+    return; // Green/Yellow just stay empty this visit
   }
+  applyRosterAccount(migrateGreenYellowStorage(rosterBoardMaterials));
 }
 
-let lastSavedGreenYellow = null;
-function saveGreenYellowBoards() {
-  const boards = {};
-  for (const [characterId, set] of Object.entries(state.greenYellowBoardSelections)) {
-    if (set?.size) boards[characterId] = [...set].sort();
+function applyRosterAccount(account) {
+  const selections = {};
+  if (rosterBoardMaterials) {
+    for (const [characterId, cdata] of Object.entries(DATA.boardCategories || {})) {
+      const variantData = DATA.greenYellowBoard?.variants?.[cdata.greenYellowVariant];
+      if (!variantData) continue;
+      const set = new Set();
+      for (const tab of ['green', 'yellow']) {
+        const positions = trackerAreaPositions(rosterBoardMaterials, account, characterId, tab);
+        if (positions) syncAreaIntoSet(set, positions, greenYellowTabPositions(variantData, tab));
+      }
+      if (set.size) selections[characterId] = set;
+    }
   }
-  const connectors = {};
-  for (const [characterId, sel] of Object.entries(state.greenYellowConnectSelections)) {
-    if (sel?.connectorCardId) connectors[characterId] = sel;
-  }
-  const json = JSON.stringify({ version: 1, boards, connectors });
-  if (json === lastSavedGreenYellow) return; // recompute() runs often - only write on change
-  try {
-    localStorage.setItem(GY_BOARDS_STORAGE_KEY, json);
-    lastSavedGreenYellow = json;
-  } catch {
-    /* storage full/unavailable - boards just won't persist */
-  }
+  state.greenYellowBoardSelections = selections;
+  state.greenYellowConnectSelections = { ...(account?.connectors || {}) };
 }
 
-// ---------------------------------------------------------------------------
-// Note density (notes-per-second per song/difficulty) - lazy-loaded per song
-// rather than bundled upfront, since the full set is ~1.4MB across all songs
-// but a typical single-song file is only ~5-15KB. Not every song has data
-// (only songs with a .sus chart available at data-build time do); missing
-// entries cache as `null` so we don't refetch a 404 repeatedly.
-// ---------------------------------------------------------------------------
 const NOTE_DENSITY_CACHE = {}; // songId -> {easy:[...], normal:[...], hard:[...], expert:[...]} | null
 
 /** Returns cached note-density data for a song if already loaded (sync), or
@@ -668,10 +653,10 @@ function makeTrackerSyncButton(label, characterIds, onSync) {
   const available = characterIds.filter((id) => inTracker.has(id));
   if (!available.length) {
     btn.disabled = true;
-    btn.title = 'Not entered in the Materials Tracker yet - nothing to sync.';
+    btn.title = 'Not entered on the Holomem Boards page yet - nothing to sync.';
     return btn;
   }
-  btn.title = 'Replaces this board with what the Materials Tracker has (one-way: edits here don\u2019t go back to the tracker).';
+  btn.title = 'Replaces this board with what the Holomem Boards page has (one-way: edits here don\u2019t go back there).';
   btn.onclick = async () => {
     btn.disabled = true;
     const original = btn.textContent;
@@ -754,7 +739,7 @@ function openBoardEditor(card, isLeaderSlotContext) {
   );
   const syncArea = isLeaderSlotContext ? 'red' : 'blue';
   header.appendChild(
-    makeTrackerSyncButton(`Sync ${isLeaderSlotContext ? 'Red' : 'Blue'} from Tracker`, [characterId], async () => {
+    makeTrackerSyncButton(`Sync ${isLeaderSlotContext ? 'Red' : 'Blue'} from Holomem Boards`, [characterId], async () => {
       const boardMaterials = await loadTrackerBoardMaterials();
       const result = syncAreaFromTracker(boardMaterials, readTrackerAccount(boardMaterials), characterId, syncArea, sel, new Set(boardIndex.keys()));
       if (!result) return 'Not in tracker';
@@ -1132,668 +1117,226 @@ function openBoardEditor(card, isLeaderSlotContext) {
 }
 
 // ---------------------------------------------------------------------------
-// Green (Card) / Yellow (Content) board manager
+// Green / Yellow effects for one holomem - shown on the Holomem Boards page
+// (js/materialsPage.js) beside her board. Replaces the old Board Manager page's
+// summary panel (Roster merge, 2026-11-29). Reads the engine inputs
+// (state.greenYellowBoardSelections / greenYellowConnectSelections), which
+// applyRosterAccount() derives from the one boards record.
 // ---------------------------------------------------------------------------
-
 const GY_SINGER_TYPE_LABELS = { solo: 'Solo', group: 'Group', all: 'All (hololive)' };
 
-/** characterId -> generation string, e.g. "hololive 0th Generation".
- *  members.json is per-CARD (several cards per character) - just need one
- *  representative card per character, generation doesn't vary by card. */
-function buildCharacterGenerationMap() {
-  const map = {};
-  for (const m of DATA.members) {
-    if (!map[m.characterId]) map[m.characterId] = m.generation;
+/** opts: { setContentConnector(sel|null) } - the page saves Yellow's own bridge pick in the
+ *  boards record; the Center slot is the Team Builder's (state.connectSelections). */
+function renderBoardEffects(container, characterId, opts) {
+  container.innerHTML = '';
+  const cdata = DATA.boardCategories?.[characterId];
+  const variantData = cdata ? DATA.greenYellowBoard.variants[cdata.greenYellowVariant] : null;
+  if (!variantData) return;
+  const unlockedSet = state.greenYellowBoardSelections[characterId] || new Set();
+  const label = (text) => {
+    const h = document.createElement('div');
+    h.className = 'board-group-label';
+    h.textContent = text;
+    container.appendChild(h);
+  };
+  const grid = (rows) => {
+    const g = document.createElement('div');
+    g.className = 'power-breakdown';
+    for (const [l, v] of rows) {
+      const a = document.createElement('span');
+      a.textContent = l;
+      const b = document.createElement('span');
+      b.className = 'num';
+      b.textContent = v;
+      g.append(a, b);
+    }
+    container.appendChild(g);
+  };
+
+  // Green stat nodes (roster-wide: every performing member gets them)
+  const statTotals = { performance: 0, technique: 0, sense: 0 };
+  for (const n of variantData.card) {
+    if (!unlockedSet.has(`${n.x},${n.y}`)) continue;
+    const shortType = (n.effectType || '').replace('SkillTreeEffectType_SKILL_TREE_EFFECT_TYPE_', '');
+    const value = Number(n.value);
+    if (shortType === 'ALL_PARAMETER_UP') {
+      statTotals.performance += value;
+      statTotals.technique += value;
+      statTotals.sense += value;
+    } else if (shortType === 'PERFORMANCE_UP') statTotals.performance += value;
+    else if (shortType === 'TECHNIQUE_UP') statTotals.technique += value;
+    else if (shortType === 'SENSE_UP') statTotals.sense += value;
   }
-  return map;
+  label('Green — Stat Boosts (to every unit)');
+  grid([
+    ['Performance', `+${statTotals.performance}`],
+    ['Technique', `+${statTotals.technique}`],
+    ['Sense', `+${statTotals.sense}`],
+  ]);
+
+  // Gen boost: what this board gives, and what she receives from every board in her gen(s)
+  const genResult = computeGreenGroupingBonuses(state.greenYellowBoardSelections, DATA.greenYellowBoard, DATA.boardCategories, DATA.characterGroupings);
+  const groupLabel = (gid) => DATA.greenYellowBoard.groupingLabels?.[gid] || gid;
+  const ownTargets = new Set(Object.values(DATA.greenYellowBoard.characterGroupingNodes?.[characterId] || {}).map((n) => n.targetGroupingId));
+  const givenByThis = genResult.given[characterId] || {};
+  const rawIn = genResult.raw[characterId] || 0;
+  const cappedIn = genResult.received[characterId] || 0;
+  label('Green — Gen Boost (All Stats)');
+  grid([
+    ...[...ownTargets].map((gid) => [`Gives ${groupLabel(gid)}`, `+${givenByThis[gid] || 0}`]),
+    ['Receives', `+${cappedIn} / ${genResult.limit}${rawIn > cappedIn ? ` (${rawIn} before cap)` : ''}`],
+  ]);
+
+  // Yellow: Solo / Group / All, each capped at 10%
+  label('Yellow — Score Bonus on her songs');
+  grid(
+    ['solo', 'group', 'all'].map((type) => [
+      GY_SINGER_TYPE_LABELS[type],
+      `${(
+        computeYellowScoreBonus(
+          state.greenYellowBoardSelections,
+          DATA.greenYellowBoard,
+          DATA.boardCategories,
+          [characterId],
+          type,
+          state.greenYellowConnectSelections,
+          DATA.cardConnectInfo,
+          DATA.byId,
+          DATA.cardPotentials,
+          state.connectSelections
+        ) / 10
+      ).toFixed(1)}%`,
+    ])
+  );
+
+  // Yellow connect effects: her own bridge slot (saved with her board) + Center (Team Builder's)
+  const heading = document.createElement('div');
+  heading.className = 'board-group-label';
+  heading.innerHTML =
+    'Yellow — Connect Effect <span class="board-info-icon" title="Assign a connector card; her boost applies to whichever of this holomem’s unlocked Yellow nodes fall in its pattern. Both are standing assignments for this holomem, not tied to a team. Center is the same assignment as the Team Builder’s board editor.">ⓘ</span>';
+  container.appendChild(heading);
+  const slotRow = (text, setup, setSetup) => {
+    const row = document.createElement('div');
+    row.className = 'connect-slot-row';
+    const head = document.createElement('div');
+    head.className = 'connect-slot-head';
+    head.textContent = text;
+    row.appendChild(head);
+    const card = setup?.connectorCardId ? DATA.byId[setup.connectorCardId] : null;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'board-btn';
+    btn.textContent = card ? `${card.characterName}${card.cardSubtitle ? ' · ' + card.cardSubtitle : ''}` : 'Choose connector';
+    btn.onclick = () => openConnectorCardPicker((sel) => setSetup(sel));
+    row.appendChild(btn);
+    if (card) {
+      const connInfo = DATA.cardConnectInfo[card.cardId];
+      if (connInfo?.pattern) {
+        const wrap = document.createElement('span');
+        wrap.className = 'pattern-icon-wrap inline';
+        wrap.innerHTML = buildPatternIcon(connInfo.pattern, '--orange');
+        row.appendChild(wrap);
+      }
+      const clear = document.createElement('button');
+      clear.type = 'button';
+      clear.className = 'board-btn';
+      clear.textContent = 'Clear';
+      clear.onclick = () => setSetup(null);
+      row.appendChild(clear);
+    }
+    container.appendChild(row);
+  };
+  slotRow('Content (own bridge)', state.greenYellowConnectSelections[characterId], (sel) => opts.setContentConnector(sel));
+  slotRow('Center (shared with the Team Builder)', state.connectSelections[characterId]?.center, (sel) => {
+    if (!state.connectSelections[characterId]) state.connectSelections[characterId] = {};
+    state.connectSelections[characterId].center = sel;
+    recompute();
+    opts.refresh();
+  });
+
+  const note = document.createElement('div');
+  note.className = 'estimate-note';
+  note.textContent =
+    'Green stat nodes go to every performing member of any unit (they’re roster-wide). Gen Boost “Receives” counts every board entered in her gen(s), including her own, capped at 900. Each Yellow type is capped at 10% on its own, as in the game.';
+  container.appendChild(note);
 }
 
-function openGreenYellowBoardManager() {
-  const genByCharacter = buildCharacterGenerationMap();
-  const allChars = Object.entries(DATA.boardCategories)
-    .map(([characterId, cdata]) => ({
-      characterId,
-      characterName: cdata.characterName,
-      greenYellowVariant: cdata.greenYellowVariant,
-      generation: genByCharacter[characterId] || '',
-    }))
-    .sort((a, b) => a.characterName.localeCompare(b.characterName));
-  const generations = [...new Set(allChars.map((c) => c.generation).filter(Boolean))].sort();
-
-  let selectedCharacterId = null;
-  let activeTab = 'green';
-  let searchQuery = '';
-  let genFilter = '';
-
-  const overlay = document.createElement('div');
-  overlay.className = 'gy-manager-page';
-  document.body.appendChild(overlay);
-  document.body.style.overflow = 'hidden';
-
-  const header = document.createElement('div');
-  header.className = 'compare-page-header';
-  header.innerHTML =
-    '<div><div class="board-editor-title">Green &amp; Yellow Board Manager</div><div class="board-editor-subtitle">Select a character, then edit their Green (Card) or Yellow (Content) board \u2014 changes save immediately, same as the Red/Blue board editors.</div></div>';
-  const closeBtn = document.createElement('button');
-  closeBtn.type = 'button';
-  closeBtn.className = 'compare-page-close';
-  closeBtn.textContent = '\u2715 Back to Builder';
-  closeBtn.onclick = () => {
-    overlay.remove();
-    document.body.style.overflow = '';
-  };
-  header.appendChild(closeBtn);
-  overlay.appendChild(header);
-
-  const layout = document.createElement('div');
-  layout.className = 'gy-manager-layout';
-  overlay.appendChild(layout);
-
-  const leftPanel = document.createElement('div');
-  leftPanel.className = 'gy-char-panel';
-  const midPanel = document.createElement('div');
-  midPanel.className = 'gy-diagram-panel';
-  const rightPanel = document.createElement('div');
-  rightPanel.className = 'gy-summary-panel';
-  layout.appendChild(leftPanel);
-  layout.appendChild(midPanel);
-  layout.appendChild(rightPanel);
-
-  const listItemsEl = document.createElement('div');
-  listItemsEl.className = 'gy-char-list-items';
-
-  function renderCharListItems() {
-    listItemsEl.innerHTML = '';
-    const q = searchQuery.trim().toLowerCase();
-    const filtered = allChars.filter((c) => (!q || c.characterName.toLowerCase().includes(q)) && (!genFilter || c.generation === genFilter));
-    if (!filtered.length) {
-      listItemsEl.innerHTML = '<div class="empty-state">No characters match.</div>';
+/** Connector card picker (every connect-capable card - the game doesn't filter by area). */
+function openConnectorCardPicker(onPick) {
+  const pOverlay = document.createElement('div');
+  pOverlay.className = 'picker-overlay';
+  const pBox = document.createElement('div');
+  pBox.className = 'picker-box';
+  const searchWrap = document.createElement('div');
+  searchWrap.className = 'picker-search';
+  const input = document.createElement('input');
+  input.placeholder = 'Search for a connector…';
+  searchWrap.appendChild(input);
+  pBox.appendChild(searchWrap);
+  const pList = document.createElement('div');
+  pList.className = 'picker-list';
+  pBox.appendChild(pList);
+  const pClose = document.createElement('div');
+  pClose.className = 'picker-close';
+  pClose.textContent = 'CLOSE';
+  pClose.onclick = () => pOverlay.remove();
+  pBox.appendChild(pClose);
+  function renderPList(query) {
+    pList.innerHTML = '';
+    const q = query.trim().toLowerCase();
+    const matches = DATA.members
+      .filter((m) => DATA.cardConnectInfo[m.cardId] && (!q || m.characterName?.toLowerCase().includes(q) || m.cardSubtitle?.toLowerCase().includes(q)))
+      .slice(0, 60);
+    if (!matches.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-state';
+      empty.textContent = q ? `No connector matching "${query.trim()}".` : 'No connectors found.';
+      pList.appendChild(empty);
       return;
     }
-    for (const c of filtered) {
+    for (const m of matches) {
+      const info = DATA.cardConnectInfo[m.cardId];
       const item = document.createElement('div');
-      item.className = 'gy-char-item' + (c.characterId === selectedCharacterId ? ' active' : '');
-      const configured = state.greenYellowBoardSelections[c.characterId]?.size > 0;
-      item.innerHTML = `<span>${c.characterName}</span>`;
-      if (configured) {
-        const dot = document.createElement('span');
-        dot.className = 'gy-char-configured';
-        dot.title = 'Has unlocked nodes';
-        dot.textContent = '\u25cf';
-        item.appendChild(dot);
-      }
+      item.className = 'picker-item';
+      const portrait = document.createElement('img');
+      portrait.className = 'picker-item-portrait';
+      portrait.src = `images/cards/${m.cardId}.webp`;
+      portrait.alt = m.characterName;
+      portrait.loading = 'lazy';
+      item.appendChild(portrait);
+      const infoDiv = document.createElement('div');
+      infoDiv.innerHTML = `<div class="picker-item-name">${escapeHtml(m.characterName)} <span class="rarity-badge">${rarityLabel(m.rarity)}</span></div><div class="picker-item-sub">${escapeHtml(m.cardSubtitle || '')}</div><div class="picker-item-sub">${info.nodeCount}-node pattern · +${(info.boostPermilLevel1 / 10).toFixed(0)}–${(info.boostPermilLevel2 / 10).toFixed(0)}%</div>`;
+      item.appendChild(infoDiv);
+      const patternWrap = document.createElement('div');
+      patternWrap.className = 'pattern-icon-wrap';
+      patternWrap.innerHTML = buildPatternIcon(info.pattern, '--orange');
+      item.appendChild(patternWrap);
       item.onclick = () => {
-        selectedCharacterId = c.characterId;
-        renderCharListItems();
-        renderMiddlePanel();
-        renderSummaryPanel();
+        pOverlay.remove();
+        onPick({ connectorCardId: m.cardId, connectorBloom: 0 });
       };
-      listItemsEl.appendChild(item);
+      pList.appendChild(item);
     }
   }
+  input.addEventListener('input', () => renderPList(input.value));
+  renderPList('');
+  pOverlay.appendChild(pBox);
+  pOverlay.addEventListener('click', (e) => {
+    if (e.target === pOverlay) pOverlay.remove();
+  });
+  document.body.appendChild(pOverlay);
+  input.focus();
+}
 
-  function renderLeftPanel() {
-    leftPanel.innerHTML = '';
-    const syncAllBtn = makeTrackerSyncButton(
-      'Sync all holomems from Tracker',
-      allChars.map((c) => c.characterId),
-      async () => {
-        const boardMaterials = await loadTrackerBoardMaterials();
-        const account = readTrackerAccount(boardMaterials);
-        let synced = 0;
-        for (const c of allChars) {
-          const variantData = DATA.greenYellowBoard.variants[c.greenYellowVariant];
-          if (!variantData) continue;
-          if (!state.greenYellowBoardSelections[c.characterId]) state.greenYellowBoardSelections[c.characterId] = new Set();
-          const sel = state.greenYellowBoardSelections[c.characterId];
-          let any = false;
-          for (const tab of ['green', 'yellow']) {
-            if (syncAreaFromTracker(boardMaterials, account, c.characterId, tab, sel, greenYellowTabPositions(variantData, tab))) any = true;
-          }
-          if (any) synced++;
-        }
-        recompute();
-        renderCharListItems();
-        renderMiddlePanel();
-        renderSummaryPanel();
-        return `Synced \u2713 (${synced} holomems)`;
-      }
-    );
-    syncAllBtn.classList.add('tracker-sync-all');
-    syncAllBtn.title = syncAllBtn.disabled
-      ? syncAllBtn.title
-      : 'Replaces the Green and Yellow boards of every holomem entered in the Materials Tracker (one-way). Holomems not in the tracker are left alone. The gen-boost "Receives" total needs every gen-mate\u2019s board, so this is the quickest way to get it right.';
-    leftPanel.appendChild(syncAllBtn);
-    const searchInput = document.createElement('input');
-    searchInput.type = 'text';
-    searchInput.placeholder = 'Search characters\u2026';
-    searchInput.className = 'mini-input gy-char-search';
-    searchInput.value = searchQuery;
-    searchInput.oninput = () => {
-      searchQuery = searchInput.value;
-      renderCharListItems();
-    };
-    leftPanel.appendChild(searchInput);
-
-    const genSelect = document.createElement('select');
-    genSelect.className = 'mini-input gy-gen-filter';
-    genSelect.innerHTML = '<option value="">All Generations</option>' + generations.map((g) => `<option value="${g}">${g}</option>`).join('');
-    genSelect.value = genFilter;
-    genSelect.onchange = () => {
-      genFilter = genSelect.value;
-      renderCharListItems();
-    };
-    leftPanel.appendChild(genSelect);
-
-    leftPanel.appendChild(listItemsEl);
-    renderCharListItems();
-  }
-
-  /** Renders one tab's diagram (Green or Yellow) for the selected character.
-   *  Unlock/lock logic is scoped to ONLY this tab's own nodes - Green and
-   *  Yellow positions never collide in coordinate space (Card is x<0-ish,
-   *  Content is x>0-ish), but adjacency (canUnlock/findUnlockPath) is kept
-   *  strictly within one tab's own node set regardless, to avoid any risk
-   *  of cross-tab interference. Saves immediately to
-   *  state.greenYellowBoardSelections on every click - no staging. */
-  function renderDiagramTab(container, characterId, variantData, tab) {
-    const tabNodes =
-      tab === 'green'
-        ? [
-            ...variantData.card.map((n) => ({ ...n, kind: 'card' })),
-            ...(variantData.cardGrouping || []).map((n) => {
-              // gen-boost node: position is shared, value/target are per character
-              const own = DATA.greenYellowBoard.characterGroupingNodes?.[characterId]?.[n.nodeGroupId];
-              return { ...n, kind: 'cardGrouping', value: own?.value, targetGroupingId: own?.targetGroupingId };
-            }),
-            ...(variantData.cardOther || []).map((n) => ({ ...n, kind: 'cardOther' })),
-          ]
-        : [
-            ...variantData.contentScoreBonus.map((n) => ({ ...n, kind: 'contentScore' })),
-            ...variantData.contentOther.map((n) => ({ ...n, kind: 'contentOther' })),
-            ...(variantData.contentConnector || []).map((n) => ({ ...n, kind: 'connector' })),
-          ];
-    const tabBoardIndex = new Map();
-    for (const n of tabNodes) tabBoardIndex.set(`${n.x},${n.y}`, n);
-    const tabPositions = new Set(tabBoardIndex.keys());
-
-    if (!state.greenYellowBoardSelections[characterId]) state.greenYellowBoardSelections[characterId] = new Set();
-    const fullUnlockedSet = state.greenYellowBoardSelections[characterId];
-    const tabUnlockedSet = new Set([...fullUnlockedSet].filter((p) => tabPositions.has(p)));
-
-    const xs = tabNodes.map((n) => n.x).concat(0);
-    const ys = tabNodes.map((n) => n.y).concat(0);
-    const minX = Math.min(...xs);
-    const maxX = Math.max(...xs);
-    const minY = Math.min(...ys);
-    const maxY = Math.max(...ys);
-    const spacing = 32;
-    const pad = 24;
-    const width = (maxX - minX) * spacing + pad * 2;
-    const height = (maxY - minY) * spacing + pad * 2;
-    const toScreenX = (x) => pad + (x - minX) * spacing;
-    const toScreenY = (y) => pad + (maxY - y) * spacing;
-
-    const svgNS = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(svgNS, 'svg');
-    svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
-    svg.setAttribute('width', '100%');
-    svg.classList.add('board-diagram');
-    svg.style.maxHeight = Math.min(height, 480) + 'px';
-
-    if (minX <= 0 && maxX >= 0 && minY <= 0 && maxY >= 0) {
-      const centerCircle = document.createElementNS(svgNS, 'circle');
-      centerCircle.setAttribute('cx', toScreenX(0));
-      centerCircle.setAttribute('cy', toScreenY(0));
-      centerCircle.setAttribute('r', 8);
-      centerCircle.setAttribute('class', 'board-diagram-center');
-      svg.appendChild(centerCircle);
-    }
-
-    for (const n of tabNodes) {
-      const posKey = `${n.x},${n.y}`;
-      const unlocked = tabUnlockedSet.has(posKey);
-      const el = document.createElementNS(svgNS, 'circle');
-      const colorVar =
-        n.kind === 'card' || n.kind === 'cardGrouping'
-          ? '--green-node'
-          : n.kind === 'connector'
-            ? '--blue-node'
-            : n.kind === 'cardOther' || n.kind === 'contentOther'
-              ? '--text-faint'
-              : '--orange';
-      const radius = n.kind === 'connector' ? 7 : n.grade >= 2 ? 13 : 10;
-      el.setAttribute('cx', toScreenX(n.x));
-      el.setAttribute('cy', toScreenY(n.y));
-      el.setAttribute('r', radius);
-      el.setAttribute('class', 'board-diagram-node' + (unlocked ? ' unlocked' : ''));
-      el.style.setProperty('--node-color', `var(${colorVar})`);
-
-      const title = document.createElementNS(svgNS, 'title');
-      const shortType = (n.effectType || '').replace('SkillTreeEffectType_SKILL_TREE_EFFECT_TYPE_', '');
-      let label;
-      if (n.kind === 'card') {
-        label = `${BOARD_CATEGORY_LABELS[shortType] || shortType} \u00b7 +${n.value} pts`;
-      } else if (n.kind === 'contentScore') {
-        label = `Score Bonus \u00b7 +${(Number(n.value) / 10).toFixed(1)}% \u00b7 ${GY_SINGER_TYPE_LABELS[n.singerType] || n.singerType}`;
-      } else if (n.kind === 'cardGrouping') {
-        const target = DATA.greenYellowBoard.groupingLabels?.[n.targetGroupingId] || n.targetGroupingId || '?';
-        label = `Gen Boost \u00b7 All Stats +${n.value ?? '?'} to ${target} (incl. this holomem)`;
-      } else if (n.kind === 'cardOther') {
-        label = `${n.note || 'Other effect'} (not modeled here)`;
-      } else if (n.kind === 'connector') {
-        label = 'Connector (no effect - unlocks the path onward)';
-      } else {
-        label = `Work Reward \u00b7 +${(Number(n.value) / 10).toFixed(1)}% (not modeled here)`;
-      }
-      title.textContent = `${label} \u00b7 ${n.cost}pt \u00b7 ${n.grade >= 2 ? '2\u2605' : '1\u2605'}${unlocked ? ' (unlocked)' : ''}`;
-      el.appendChild(title);
-
-      el.addEventListener('click', () => {
-        if (unlocked) {
-          tabUnlockedSet.delete(posKey);
-          const pruned = pruneDisconnected(tabUnlockedSet);
-          tabUnlockedSet.clear();
-          for (const p of pruned) tabUnlockedSet.add(p);
-        } else if (canUnlock(tabUnlockedSet, n.x, n.y)) {
-          tabUnlockedSet.add(posKey);
-        } else {
-          const path = findUnlockPath(tabBoardIndex, n.x, n.y);
-          if (!path) return;
-          for (const p of path) tabUnlockedSet.add(p);
-        }
-        // write back: this tab's positions in the full set are replaced by
-        // the updated tabUnlockedSet, everything outside this tab untouched
-        for (const p of tabPositions) fullUnlockedSet.delete(p);
-        for (const p of tabUnlockedSet) fullUnlockedSet.add(p);
-        recompute();
-        renderCharListItems();
-        renderDiagramTab(container, characterId, variantData, tab);
-        renderSummaryPanel();
-      });
-      svg.appendChild(el);
-
-      if (n.kind !== 'connector') {
-        const iconType = n.kind === 'contentScore' ? `${shortType}-${n.singerType}` : shortType;
-        const iconSize = radius * 1.5;
-        const img = document.createElementNS(svgNS, 'image');
-        img.setAttributeNS('http://www.w3.org/1999/xlink', 'href', `images/board_icons/${iconType}.png`);
-        img.setAttribute('href', `images/board_icons/${iconType}.png`);
-        img.setAttribute('x', toScreenX(n.x) - iconSize / 2);
-        img.setAttribute('y', toScreenY(n.y) - iconSize / 2);
-        img.setAttribute('width', iconSize);
-        img.setAttribute('height', iconSize);
-        img.setAttribute('class', 'board-diagram-icon' + (unlocked ? ' unlocked' : ''));
-        img.style.pointerEvents = 'none';
-        svg.appendChild(img);
-      }
-    }
-
-    container.innerHTML = '';
-    container.appendChild(svg);
-    const legend = document.createElement('div');
-    legend.className = 'board-diagram-legend';
-    legend.textContent =
-      tab === 'green'
-        ? `${boardPointsSpentFromSet(tabBoardIndex, tabUnlockedSet)} pts \u00b7 green = stat boost (large = gen boost) \u00b7 grey = other (not modeled) \u00b7 click a node to unlock/lock it`
-        : `${boardPointsSpentFromSet(tabBoardIndex, tabUnlockedSet)} pts \u00b7 orange = Score Bonus \u00b7 grey = Work Reward (not modeled) \u00b7 blue = Connector (no effect) \u00b7 click a node to unlock/lock it`;
-    container.appendChild(legend);
-  }
-
-  function renderMiddlePanel() {
-    midPanel.innerHTML = '';
-    if (!selectedCharacterId) {
-      midPanel.innerHTML = '<div class="empty-state">Select a character on the left to edit their board.</div>';
-      return;
-    }
-    const cdata = DATA.boardCategories[selectedCharacterId];
-    const variantData = DATA.greenYellowBoard.variants[cdata.greenYellowVariant];
-
-    const tabs = document.createElement('div');
-    tabs.className = 'gy-tabs';
-    for (const tab of ['green', 'yellow']) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'gy-tab-btn' + (activeTab === tab ? ' active' : '');
-      btn.textContent = tab === 'green' ? 'Green (Card)' : 'Yellow (Content)';
-      btn.onclick = () => {
-        activeTab = tab;
-        renderMiddlePanel();
-      };
-      tabs.appendChild(btn);
-    }
-    midPanel.appendChild(tabs);
-
-    const syncRow = document.createElement('div');
-    syncRow.className = 'tracker-sync-row';
-    const syncCharacterId = selectedCharacterId;
-    const syncTab = activeTab;
-    syncRow.appendChild(
-      makeTrackerSyncButton(`Sync ${syncTab === 'green' ? 'Green' : 'Yellow'} from Tracker`, [syncCharacterId], async () => {
-        const boardMaterials = await loadTrackerBoardMaterials();
-        if (!state.greenYellowBoardSelections[syncCharacterId]) state.greenYellowBoardSelections[syncCharacterId] = new Set();
-        const result = syncAreaFromTracker(
-          boardMaterials,
-          readTrackerAccount(boardMaterials),
-          syncCharacterId,
-          syncTab,
-          state.greenYellowBoardSelections[syncCharacterId],
-          greenYellowTabPositions(variantData, syncTab)
-        );
-        if (!result) return 'Not in tracker';
-        recompute();
-        renderCharListItems();
-        // redraw just the board (not the whole panel) so this button can show its status
-        renderDiagramTab(diagramContainer, syncCharacterId, variantData, syncTab);
-        renderSummaryPanel();
-        return `Synced \u2713 (${result.added} nodes)`;
-      })
-    );
-    midPanel.appendChild(syncRow);
-
-    const diagramContainer = document.createElement('div');
-    diagramContainer.className = 'gy-diagram-container';
-    midPanel.appendChild(diagramContainer);
-    renderDiagramTab(diagramContainer, selectedCharacterId, variantData, activeTab);
-
-    if (activeTab === 'yellow') {
-      const connectSection = document.createElement('div');
-      connectSection.className = 'connect-section gy-connect-section';
-      midPanel.appendChild(connectSection);
-      renderYellowConnectSection(connectSection, selectedCharacterId);
-    }
-  }
-
-  /** Yellow has TWO distinct connect-effect sources:
-   *  1. Its own dedicated Content-area bridge connector - GLOBAL per
-   *     character (state.greenYellowConnectSelections), unique to Yellow.
-   *  2. The Center slot - the SAME underlying assignment Red/Blue's team
-   *     builder board editor already uses (state.connectSelections[id].center).
-   *     Shown/editable here too since a character has one standing Center
-   *     connector, not a separate one per context - but this is the SAME
-   *     data, so editing it here also affects it there, and vice versa.
-   *     Read here globally (any credited singer) rather than team-scoped -
-   *     this does NOT change how Red/Blue's own Overall Power calculation
-   *     (computeConnectBonuses) reads it, which stays team-scoped exactly
-   *     as before.
-   *  Green (ALL_MEMBER) has no connect-effect mechanic at all - confirmed:
-   *  no CONNECTION-type bridge node and no dedicated connect-effect-extent. */
-  function renderYellowConnectSection(container, characterId) {
-    container.innerHTML = '';
-    const heading = document.createElement('div');
-    heading.className = 'board-group-label';
-    heading.innerHTML =
-      'Connect Effect <span class="board-info-icon" title="Assign a connector character; her boost applies to whichever of this character\u2019s unlocked Yellow nodes fall in her exact pattern. Both are standing assignments for this character, not tied to your current team. Center is shared with the team builder\u2019s board editor - the same assignment either way.">\u24d8</span>';
-    container.appendChild(heading);
-
-    const renderSlotRow = (label, getSetup, setSetup) => {
-      const setup = getSetup();
-      const row = document.createElement('div');
-      row.className = 'connect-slot-row';
-      const labelEl = document.createElement('div');
-      labelEl.className = 'connect-slot-head';
-      labelEl.textContent = label;
-      row.appendChild(labelEl);
-      const connectorCard = setup?.connectorCardId ? DATA.byId[setup.connectorCardId] : null;
-
-      const connectorBtn = document.createElement('button');
-      connectorBtn.type = 'button';
-      connectorBtn.className = 'board-btn';
-      connectorBtn.textContent = connectorCard
-        ? `${connectorCard.characterName}${connectorCard.cardSubtitle ? ' \u00b7 ' + connectorCard.cardSubtitle : ''}`
-        : 'Choose connector';
-      connectorBtn.onclick = () => openYellowConnectorPicker(characterId, setSetup);
-      row.appendChild(connectorBtn);
-
-      if (connectorCard) {
-        const connInfo = DATA.cardConnectInfo[connectorCard.cardId];
-        if (connInfo?.pattern) {
-          const patternWrap = document.createElement('span');
-          patternWrap.className = 'pattern-icon-wrap inline';
-          patternWrap.innerHTML = buildPatternIcon(connInfo.pattern, '--orange');
-          row.appendChild(patternWrap);
-        }
-        const clearBtn = document.createElement('button');
-        clearBtn.type = 'button';
-        clearBtn.className = 'board-btn';
-        clearBtn.textContent = 'Clear';
-        clearBtn.onclick = () => {
-          setSetup(null);
-          recompute();
-          renderMiddlePanel();
-          renderSummaryPanel();
-        };
-        row.appendChild(clearBtn);
-      }
-      container.appendChild(row);
-    };
-
-    renderSlotRow(
-      'Content (own bridge)',
-      () => state.greenYellowConnectSelections[characterId],
-      (val) => {
-        state.greenYellowConnectSelections[characterId] = val;
-      }
-    );
-    renderSlotRow(
-      'Center (shared with team builder)',
-      () => state.connectSelections[characterId]?.center,
-      (val) => {
-        if (!state.connectSelections[characterId]) state.connectSelections[characterId] = {};
-        state.connectSelections[characterId].center = val;
-      }
-    );
-  }
-
-  function openYellowConnectorPicker(characterId, setSetup) {
-    const pOverlay = document.createElement('div');
-    pOverlay.className = 'picker-overlay';
-    const pBox = document.createElement('div');
-    pBox.className = 'picker-box';
-    const searchWrap = document.createElement('div');
-    searchWrap.className = 'picker-search';
-    const input = document.createElement('input');
-    input.placeholder = 'Search for a connector\u2026';
-    searchWrap.appendChild(input);
-    pBox.appendChild(searchWrap);
-    const pList = document.createElement('div');
-    pList.className = 'picker-list';
-    pBox.appendChild(pList);
-    const pClose = document.createElement('div');
-    pClose.className = 'picker-close';
-    pClose.textContent = 'CLOSE';
-    pClose.onclick = () => pOverlay.remove();
-    pBox.appendChild(pClose);
-
-    function renderPList(query) {
-      pList.innerHTML = '';
-      const q = query.trim().toLowerCase();
-      // The game does NOT filter which connector cards are selectable here by
-      // their own `area` tag (confirmed directly) - matches how Red/Blue's
-      // existing picker also shows every connect-eligible card regardless of
-      // area. Whether a card does anything once assigned depends only on
-      // whether its pattern (anchored at this character's own Content-area
-      // CONNECTION-node position) happens to land on a real node.
-      const matches = DATA.members
-        .filter((m) => {
-          const info = DATA.cardConnectInfo[m.cardId];
-          if (!info) return false;
-          if (q && !m.characterName?.toLowerCase().includes(q) && !m.cardSubtitle?.toLowerCase().includes(q)) return false;
-          return true;
-        })
-        .slice(0, 60);
-
-      if (!matches.length) {
-        const empty = document.createElement('div');
-        empty.className = 'empty-state';
-        empty.textContent = q ? `No content-eligible connector matching "${query.trim()}".` : 'No content-eligible connectors found.';
-        pList.appendChild(empty);
-        return;
-      }
-      for (const m of matches) {
-        const info = DATA.cardConnectInfo[m.cardId];
-        const item = document.createElement('div');
-        item.className = 'picker-item';
-        const portrait = document.createElement('img');
-        portrait.className = 'picker-item-portrait';
-        portrait.src = `images/cards/${m.cardId}.webp`;
-        portrait.alt = m.characterName;
-        portrait.loading = 'lazy';
-        item.appendChild(portrait);
-        const infoDiv = document.createElement('div');
-        infoDiv.innerHTML = `<div class="picker-item-name">${m.characterName} <span class="rarity-badge">${rarityLabel(m.rarity)}</span></div><div class="picker-item-sub">${m.cardSubtitle || ''}</div><div class="picker-item-sub">${info.nodeCount}-node pattern \u00b7 +${(info.boostPermilLevel1 / 10).toFixed(0)}\u2013${(info.boostPermilLevel2 / 10).toFixed(0)}%</div>`;
-        item.appendChild(infoDiv);
-        const patternWrap = document.createElement('div');
-        patternWrap.className = 'pattern-icon-wrap';
-        patternWrap.innerHTML = buildPatternIcon(info.pattern, '--orange');
-        item.appendChild(patternWrap);
-        item.onclick = () => {
-          setSetup({ connectorCardId: m.cardId, connectorBloom: 0 });
-          pOverlay.remove();
-          recompute();
-          renderMiddlePanel();
-          renderSummaryPanel();
-        };
-        pList.appendChild(item);
-      }
-    }
-    input.addEventListener('input', () => renderPList(input.value));
-    renderPList('');
-    pOverlay.appendChild(pBox);
-    pOverlay.addEventListener('click', (e) => {
-      if (e.target === pOverlay) pOverlay.remove();
-    });
-    document.body.appendChild(pOverlay);
-    input.focus();
-  }
-
-  function renderSummaryPanel() {
-    rightPanel.innerHTML = '';
-    if (!selectedCharacterId) {
-      rightPanel.innerHTML = '<div class="empty-state">No character selected.</div>';
-      return;
-    }
-    const cdata = DATA.boardCategories[selectedCharacterId];
-    const variantData = DATA.greenYellowBoard.variants[cdata.greenYellowVariant];
-    const unlockedSet = state.greenYellowBoardSelections[selectedCharacterId] || new Set();
-
-    const title = document.createElement('div');
-    title.className = 'gy-summary-title';
-    title.textContent = cdata.characterName;
-    rightPanel.appendChild(title);
-
-    // Green summary: total flat stat boosts from unlocked Card nodes
-    const greenHeading = document.createElement('div');
-    greenHeading.className = 'board-group-label';
-    greenHeading.textContent = 'Green \u2014 Stat Boosts';
-    rightPanel.appendChild(greenHeading);
-    const statTotals = { performance: 0, technique: 0, sense: 0 };
-    for (const n of variantData.card) {
-      if (!unlockedSet.has(`${n.x},${n.y}`)) continue;
-      const shortType = (n.effectType || '').replace('SkillTreeEffectType_SKILL_TREE_EFFECT_TYPE_', '');
-      const value = Number(n.value);
-      if (shortType === 'ALL_PARAMETER_UP') {
-        statTotals.performance += value;
-        statTotals.technique += value;
-        statTotals.sense += value;
-      } else if (shortType === 'PERFORMANCE_UP') statTotals.performance += value;
-      else if (shortType === 'TECHNIQUE_UP') statTotals.technique += value;
-      else if (shortType === 'SENSE_UP') statTotals.sense += value;
-    }
-    const statGrid = document.createElement('div');
-    statGrid.className = 'power-breakdown';
-    for (const [label, key] of [
-      ['Performance', 'performance'],
-      ['Technique', 'technique'],
-      ['Sense', 'sense'],
-    ]) {
-      const l = document.createElement('span');
-      l.textContent = label;
-      const v = document.createElement('span');
-      v.className = 'num';
-      v.textContent = `+${statTotals[key]}`;
-      statGrid.appendChild(l);
-      statGrid.appendChild(v);
-    }
-    rightPanel.appendChild(statGrid);
-
-    // Green gen-boost summary: what this board gives its gen(s), and what this
-    // holomem receives from EVERY board in her gen(s) (incl. her own), capped.
-    const genHeading = document.createElement('div');
-    genHeading.className = 'board-group-label';
-    genHeading.textContent = 'Green \u2014 Gen Boost (All Stats)';
-    rightPanel.appendChild(genHeading);
-    const genResult = computeGreenGroupingBonuses(
-      state.greenYellowBoardSelections,
-      DATA.greenYellowBoard,
-      DATA.boardCategories,
-      DATA.characterGroupings
-    );
-    const groupLabel = (gid) => DATA.greenYellowBoard.groupingLabels?.[gid] || gid;
-    const genGrid = document.createElement('div');
-    genGrid.className = 'power-breakdown';
-    const addRow = (labelText, valueText) => {
-      const l = document.createElement('span');
-      l.textContent = labelText;
-      const v = document.createElement('span');
-      v.className = 'num';
-      v.textContent = valueText;
-      genGrid.appendChild(l);
-      genGrid.appendChild(v);
-    };
-    const ownTargets = new Set(
-      Object.values(DATA.greenYellowBoard.characterGroupingNodes?.[selectedCharacterId] || {}).map((n) => n.targetGroupingId)
-    );
-    const givenByThis = genResult.given[selectedCharacterId] || {};
-    for (const gid of ownTargets) addRow(`Gives ${groupLabel(gid)}`, `+${givenByThis[gid] || 0}`);
-    const rawIn = genResult.raw[selectedCharacterId] || 0;
-    const cappedIn = genResult.received[selectedCharacterId] || 0;
-    addRow('Receives', `+${cappedIn} / ${genResult.limit}${rawIn > cappedIn ? ` (${rawIn} before cap)` : ''}`);
-    rightPanel.appendChild(genGrid);
-
-    // Yellow summary: Solo/Group/All %, each independently capped at 10%
-    const yellowHeading = document.createElement('div');
-    yellowHeading.className = 'board-group-label';
-    yellowHeading.textContent = 'Yellow \u2014 Score Bonus';
-    rightPanel.appendChild(yellowHeading);
-    const bySingerType = { solo: 0, group: 0, all: 0 };
-    for (const type of ['solo', 'group', 'all']) {
-      bySingerType[type] = computeYellowScoreBonus(
-        state.greenYellowBoardSelections,
-        DATA.greenYellowBoard,
-        DATA.boardCategories,
-        [selectedCharacterId],
-        type,
-        state.greenYellowConnectSelections,
-        DATA.cardConnectInfo,
-        DATA.byId,
-        DATA.cardPotentials,
-        state.connectSelections
-      );
-    }
-    const yellowGrid = document.createElement('div');
-    yellowGrid.className = 'power-breakdown';
-    for (const type of ['solo', 'group', 'all']) {
-      const l = document.createElement('span');
-      l.textContent = GY_SINGER_TYPE_LABELS[type];
-      const v = document.createElement('span');
-      v.className = 'num';
-      v.textContent = `${(bySingerType[type] / 10).toFixed(1)}%`;
-      yellowGrid.appendChild(l);
-      yellowGrid.appendChild(v);
-    }
-    rightPanel.appendChild(yellowGrid);
-
-    const note = document.createElement('div');
-    note.className = 'estimate-note';
-    note.textContent =
-      'Each Yellow type (Solo/Group/All) is capped independently at 10%, matching the in-game "effects over the limit are not applied" rule. Green totals shown here are this character\u2019s own stat boosts - they only affect Overall Power when this character is actually in your current unit. Gen Boost \u201cReceives\u201d counts every saved board in this holomem\u2019s gen(s), including her own, capped at 900 per holomem.';
-    rightPanel.appendChild(note);
-  }
-
-  renderLeftPanel();
-  renderMiddlePanel();
-  renderSummaryPanel();
+/** Opens the Holomem Boards page (the Roster's one boards record). */
+function openHolomemBoards() {
+  return openMaterialsPage({
+    onChange: (account) => {
+      applyRosterAccount(account);
+      recompute();
+    },
+    renderEffects: (container, characterId, opts) => renderBoardEffects(container, characterId, opts),
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -1849,7 +1392,7 @@ function openGreenBonusCalculator(currentRedBonus, currentBlueBonus, onCalculate
       const raw = input.value.trim();
       const implied = raw === '' ? null : Math.round(Number(raw) || 0) - (currentRedBonus + currentBlueBonus);
       bmLine.textContent =
-        `Board Manager calculates Green: ${boardManagerGreen.toLocaleString()}` +
+        `Holomem Boards calculate Green: ${boardManagerGreen.toLocaleString()}` +
         (implied == null ? '' : ` \u00b7 game implies ${implied.toLocaleString()} (${implied - boardManagerGreen >= 0 ? '+' : ''}${(implied - boardManagerGreen).toLocaleString()})`);
     };
     input.addEventListener('input', render);
@@ -2470,7 +2013,6 @@ state.activeTab = readStoredTab();
 let lastComputed = null;
 
 function recompute() {
-  saveGreenYellowBoards();
   const computed = computeFullResult(state);
   lastComputed = computed;
   renderSongBar(computed);
@@ -2722,8 +2264,7 @@ function renderTeamMini(computed = lastComputed) {
 // ---------------------------------------------------------------------------
 const PAGE_OPENERS = {
   compare: (r) => openComparePage(r?.tab),
-  'board-manager': () => openGreenYellowBoardManager(),
-  materials: () => openMaterialsPage(),
+  boards: () => openHolomemBoards(),
   'rank-calc': () => openRankPage(),
   cards: () => openCardViewer(),
   songs: () => openMusicViewer(),
@@ -2733,7 +2274,14 @@ const PAGE_OPENERS = {
   faq: () => openFaqFromHash(),
 };
 // Old addresses that are now Builder tabs.
-const ROUTE_ALIASES = { challenge: 'builder/challenge', 'song-ranking': 'builder/ranking', music: 'songs', 'card-viewer': 'cards' };
+const ROUTE_ALIASES = {
+  challenge: 'builder/challenge',
+  'song-ranking': 'builder/ranking',
+  music: 'songs',
+  'card-viewer': 'cards',
+  materials: 'boards', // the Materials Tracker and the Board Manager became Holomem Boards (Roster merge)
+  'board-manager': 'boards',
+};
 
 function parseRoute(hash) {
   let h = (hash || '').replace(/^#/, '');
@@ -3922,7 +3470,7 @@ function makeSourceToggle(current, onChange) {
   wrap.onclick = (e) => e.stopPropagation();
   for (const [key, label] of [
     ['manual', 'Manual'],
-    ['board', 'Board Manager'],
+    ['board', 'Holomem Boards'],
   ]) {
     const b = document.createElement('button');
     b.type = 'button';
@@ -4276,14 +3824,14 @@ function renderPowerRow(computed) {
     const note = document.createElement('span');
     note.className = 'source-note' + (boardGreen.genMatesWithBoard < boardGreen.genMates ? ' incomplete' : '');
     note.textContent = `Green boards ${boardGreen.rosterWithBoard} \u00b7 gen-mates ${boardGreen.genMatesWithBoard}/${boardGreen.genMates}`;
-    note.title = `Green stat nodes: ${boardGreen.ownTotal.toLocaleString()} (every holomem's Green stat nodes, given to each of the 5 members) \u00b7 gen boost: ${boardGreen.genTotal.toLocaleString()} (3 \u00d7 All Stats received, capped at 900 per member). "Green boards" = holomems with a Green board entered in the Board Manager; "gen-mates" = holomems whose board feeds your members' gen boost. Missing boards make this lower than the game\u2019s.`;
+    note.title = `Green stat nodes: ${boardGreen.ownTotal.toLocaleString()} (every holomem's Green stat nodes, given to each of the 5 members) \u00b7 gen boost: ${boardGreen.genTotal.toLocaleString()} (3 \u00d7 All Stats received, capped at 900 per member). "Green boards" = holomems with a Green board entered in Holomem Boards; "gen-mates" = holomems whose board feeds your members' gen boost. Missing boards make this lower than the game\u2019s.`;
     greenWrap.appendChild(note);
   }
   addRow(
     'Green Bonus',
     greenWrap,
     createInfoIcon(
-      'Two sources. Manual: click Calculate, enter the Holomem Board Bonus shown in the Unit Score after the Song Selection screen, and the difference from this site\u2019s live Red+Blue total is used as Green (stays fixed until you recalculate). Board Manager: computed live from the Green boards in the Board Manager - your members\u2019 own Green stat nodes plus the gen boost they receive - so it only matches the game once those boards are entered (use "Sync all holomems from Tracker").',
+      'Two sources. Manual: click Calculate, enter the Holomem Board Bonus shown in the Unit Score after the Song Selection screen, and the difference from this site\u2019s live Red+Blue total is used as Green (stays fixed until you recalculate). Holomem Boards: computed live from the Green boards entered on the Holomem Boards page (Roster menu) - every holomem\u2019s Green stat nodes plus the gen boost your members receive - so it only matches the game once those boards are entered.',
       'images/help/holomem_board_bonus_reference.webp'
     ),
     true
@@ -4334,7 +3882,7 @@ function renderPowerRow(computed) {
   panel.appendChild(grid);
 
   const note = makeHowNote(
-    'Member Parameter, Outfit Skill, Passive Skill, and Holomem Board Bonus are computed directly from real game data. Green comes from either your in-game figure (Manual) or the Board Manager\u2019s boards (switch on the Green Bonus row). Memory Bonus is the "Unit Stats %" from the Memory Stand screen, applied to Member Parameter only. Member Power-Up Bonus is the "Upgrade Bonus %" from the Member training screen, applied to Member Parameter + Outfit Skill + Passive Skill + Holomem Board Bonus + Memory Bonus. Enter both manually above.'
+    'Member Parameter, Outfit Skill, Passive Skill, and Holomem Board Bonus are computed directly from real game data. Green comes from either your in-game figure (Manual) or the Holomem Boards page (switch on the Green Bonus row). Memory Bonus is the "Unit Stats %" from the Memory Stand screen, applied to Member Parameter only. Member Power-Up Bonus is the "Upgrade Bonus %" from the Member training screen, applied to Member Parameter + Outfit Skill + Passive Skill + Holomem Board Bonus + Memory Bonus. Enter both manually above.'
   );
   panel.appendChild(note);
 
@@ -4442,7 +3990,7 @@ function buildScoreBonusPanel(unitScoreData) {
     note.textContent = ySong ? (by.allSong ? `all-hololive song \u00b7 ${by.singersWithBoard} boards` : `singers ${by.singersWithBoard}/${by.singers}`) : 'no song selected';
     note.title = by.allSong
       ? 'Songs credited to all of hololive carry no singer list, so every holomem\u2019s Yellow board is counted (not yet verified in-game; the 10% cap usually makes it moot).'
-      : '"singers" = holomems credited on this song with a Yellow board entered in the Board Manager. Yellow comes only from the credited singers\u2019 boards, matched against the song\u2019s solo/group/all type, capped at 10%.';
+      : '"singers" = holomems credited on this song with a Yellow board entered in Holomem Boards. Yellow comes only from the credited singers\u2019 boards, matched against the song\u2019s solo/group/all type, capped at 10%.';
     boardWrap.appendChild(note);
   }
   const boardLabelEl = document.createElement('span');
@@ -5066,7 +4614,7 @@ function renderCompareSide(side, resolved, onChange) {
     ? 'Yellow: 10% assumed on every song (the Compare setting).'
     : resolved?.isBuilder
       ? 'Yellow: the Builder\u2019s own setting for the song.'
-      : 'Yellow: Board Manager value for the song (presets don\u2019t keep a song-specific figure).';
+      : 'Yellow: from Holomem Boards for the song (presets don\u2019t keep a song-specific figure).';
   const col = document.createElement('div');
   col.className = 'cmp-side cmp-side-' + side;
   const head = document.createElement('div');
@@ -5326,7 +4874,7 @@ function renderCompareUnit(body, { A, B }) {
   );
   panel.appendChild(
     makeHowNote(
-      'Same formulas as the Team Builder’s Unit tab. Score Bonus lines are percentage points, so their difference is shown in points. Unit Score and Holomem Board Bonus depend on the song bar’s song (singer-only Red nodes, Yellow). The Builder team uses its own Green/Yellow settings; a preset uses its saved Green setting and the Board Manager’s Yellow for the song — unless “Assume Yellow 10% on every song” is ticked, which gives both teams 10%.'
+      'Same formulas as the Team Builder’s Unit tab. Score Bonus lines are percentage points, so their difference is shown in points. Unit Score and Holomem Board Bonus depend on the song bar’s song (singer-only Red nodes, Yellow). The Builder team uses its own Green/Yellow settings; a preset uses its saved Green setting and the Yellow from Holomem Boards for the song — unless “Assume Yellow 10% on every song” is ticked, which gives both teams 10%.'
     )
   );
 }
@@ -5571,7 +5119,7 @@ async function renderCompareChallenge(body, { A, B, isAlive }) {
   const intro = document.createElement('div');
   intro.className = 'estimate-note cmp-intro';
   intro.innerHTML = `Same rules as the Team Builder’s <a href="#builder/challenge">Challenge Live tab</a> (Yellow: ${
-    settings.yellow === 'max' ? (compareYellow10 ? '10% assumed' : 'max 10%') : 'Board Manager'
+    settings.yellow === 'max' ? (compareYellow10 ? '10% assumed' : 'max 10%') : 'Holomem Boards'
   }${settings.cleared ? ` · cleared up to Stage ${settings.cleared}` : ''}). Counts and the list cover Stages you haven’t cleared.`;
   panel.appendChild(intro);
   const status = document.createElement('div');
@@ -7323,7 +6871,7 @@ async function main() {
   handleImportLink();
   window.addEventListener('hashchange', handleImportLink);
   await loadData();
-  loadGreenYellowBoards();
+  await loadRosterBoards();
   setupSiteNav();
   renderSelectionRow();
   const startRoute = parseRoute(location.hash);
@@ -7335,14 +6883,14 @@ async function main() {
 
   document.getElementById('presets-btn').addEventListener('click', openPresetsPanel);
   const syncTeamBtn = document.getElementById('sync-team-btn');
-  syncTeamBtn.title = 'Replaces the leader\u2019s Red board and every unit member\u2019s Blue board with what the Materials Tracker has (one-way). Saved presets are not changed.';
+  syncTeamBtn.title = 'Replaces the leader\u2019s Red board and every unit member\u2019s Blue board with what the Holomem Boards page has (one-way). Saved presets are not changed.';
   syncTeamBtn.addEventListener('click', async () => {
     syncTeamBtn.disabled = true;
     const original = syncTeamBtn.textContent;
     try {
       const { synced, total, missing } = await syncTeamFromTracker();
       syncTeamBtn.textContent = total ? `Synced ${synced}/${total}` : 'No team yet';
-      if (missing.length) syncTeamBtn.title = `Not in the Materials Tracker: ${missing.join(', ')}`;
+      if (missing.length) syncTeamBtn.title = `Not on the Holomem Boards page: ${missing.join(', ')}`;
     } catch (err) {
       syncTeamBtn.textContent = 'Sync failed';
       syncTeamBtn.title = String(err?.message || err);

@@ -271,7 +271,7 @@ export function sortCharacters(chars, mode, boardMaterials, account) {
 /** Normalises a stored/imported account object; drops ids that aren't real
  *  nodes of that holomem's layout. */
 export function normalizeAccount(raw, boardMaterials) {
-  const account = { version: 1, boards: {}, held: {}, updatedAt: null };
+  const account = { version: 1, boards: {}, held: {}, connectors: {}, updatedAt: null };
   if (!raw || typeof raw !== 'object') return account;
   for (const [characterId, ids] of Object.entries(raw.boards || {})) {
     const board = getCharacterBoard(boardMaterials, characterId);
@@ -283,8 +283,102 @@ export function normalizeAccount(raw, boardMaterials) {
     const n = Math.max(0, Math.floor(Number(qty)));
     if (boardMaterials.materials[itemId] && Number.isFinite(n)) account.held[itemId] = n;
   }
+  // Yellow's own bridge-connector picks (moved here from the Board Manager, 2026-11-29):
+  // characterId -> { connectorCardId, connectorBloom }.
+  for (const [characterId, sel] of Object.entries(raw.connectors || {})) {
+    if (!boardMaterials.characters?.[characterId] || !sel || typeof sel !== 'object' || typeof sel.connectorCardId !== 'string') continue;
+    account.connectors[characterId] = { connectorCardId: sel.connectorCardId, connectorBloom: Math.max(0, Math.min(5, Math.floor(Number(sel.connectorBloom) || 0))) };
+  }
   account.updatedAt = raw.updatedAt || null;
   return account;
+}
+
+/** Saves the account record (the one boards record since the Roster merge). Returns false if storage failed. */
+export function writeTrackerAccount(account) {
+  account.updatedAt = new Date().toISOString();
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(account));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Roster merge (2026-11-29): the Board Manager's own Green/Yellow record
+// (localStorage 'hoshidori_gy_boards_v1': {boards: {characterId: ["x,y"...]},
+// connectors: {characterId: {connectorCardId, connectorBloom}}}) is folded into
+// this account record, which becomes the only place boards are saved.
+// Rule (user's call): UNION - a node unlocked in either place stays unlocked.
+// Connector picks: the account's own pick wins, otherwise the Board Manager's.
+// The old record is then kept under GY_LEGACY_BACKUP_KEY and the original key
+// removed, so the merge runs once (and again only if a transfer/backup brings
+// the old key back - harmless, since a union never loses anything).
+// ---------------------------------------------------------------------------
+export const GY_LEGACY_KEY = 'hoshidori_gy_boards_v1';
+export const GY_LEGACY_BACKUP_KEY = 'hoshidori_gy_boards_v1_merged';
+
+/** Pure: returns a new account with `legacy` (the Board Manager record) merged in, plus
+ *  { addedNodes, holomems, connectors } counts. Board Manager positions are on the holomem's
+ *  real layout (verified for all 54), so "x,y" in a Green/Yellow area maps to exactly one node. */
+export function mergeGreenYellowRecord(boardMaterials, account, legacy) {
+  const out = normalizeAccount(JSON.parse(JSON.stringify(account)), boardMaterials);
+  const stats = { addedNodes: 0, holomems: 0, connectors: 0 };
+  if (!legacy || typeof legacy !== 'object') return { account: out, ...stats };
+  for (const [characterId, positions] of Object.entries(legacy.boards || {})) {
+    const board = getCharacterBoard(boardMaterials, characterId);
+    if (!board || !Array.isArray(positions) || !positions.length) continue;
+    const byPos = new Map(board.nodes.filter((n) => n.area === 'green' || n.area === 'yellow').map((n) => [posKey(n.x, n.y), n.id]));
+    const before = new Set(out.boards[characterId] || []);
+    const union = new Set(before);
+    for (const p of positions) {
+      const id = byPos.get(p);
+      if (id) union.add(id);
+    }
+    const kept = pruneUnlocked(board, union);
+    const added = [...kept].filter((id) => !before.has(id)).length;
+    if (added) {
+      stats.addedNodes += added;
+      stats.holomems++;
+    }
+    if (kept.size) out.boards[characterId] = [...kept].sort();
+  }
+  for (const [characterId, sel] of Object.entries(legacy.connectors || {})) {
+    if (out.connectors[characterId] || !boardMaterials.characters?.[characterId]) continue;
+    if (!sel || typeof sel.connectorCardId !== 'string') continue;
+    out.connectors[characterId] = { connectorCardId: sel.connectorCardId, connectorBloom: Math.max(0, Math.min(5, Math.floor(Number(sel.connectorBloom) || 0))) };
+    stats.connectors++;
+  }
+  return { account: out, ...stats };
+}
+
+/** Runs the merge against browser storage if the old Board Manager record is there.
+ *  Returns the (possibly merged) account. */
+export function migrateGreenYellowStorage(boardMaterials, storage = localStorage) {
+  const account = readTrackerAccount(boardMaterials, storage);
+  let raw = null;
+  try {
+    raw = storage.getItem(GY_LEGACY_KEY);
+  } catch {
+    return account;
+  }
+  if (raw == null) return account;
+  let legacy = null;
+  try {
+    legacy = JSON.parse(raw);
+  } catch {
+    legacy = null;
+  }
+  const merged = mergeGreenYellowRecord(boardMaterials, account, legacy).account;
+  try {
+    merged.updatedAt = new Date().toISOString();
+    storage.setItem(STORAGE_KEY, JSON.stringify(merged));
+    storage.setItem(GY_LEGACY_BACKUP_KEY, raw);
+    storage.removeItem(GY_LEGACY_KEY);
+  } catch {
+    /* storage unavailable - use the merged result for this visit anyway */
+  }
+  return merged;
 }
 
 // ---------------------------------------------------------------------------
@@ -297,9 +391,9 @@ export function normalizeAccount(raw, boardMaterials) {
 // ---------------------------------------------------------------------------
 
 /** The tracker's saved account, read straight from localStorage. */
-export function readTrackerAccount(boardMaterials) {
+export function readTrackerAccount(boardMaterials, storage = localStorage) {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = storage.getItem(STORAGE_KEY);
     return normalizeAccount(raw ? JSON.parse(raw) : null, boardMaterials);
   } catch {
     return normalizeAccount(null, boardMaterials);
