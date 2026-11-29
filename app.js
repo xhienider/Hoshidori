@@ -7,6 +7,7 @@ import { openFaqPage, openFaqFromHash } from './js/faqPage.js';
 import { renderEventPanel, currentPanelEvent, loadEvents } from './js/eventPage.js';
 import { autoScore } from './js/eventCalc.js';
 import { openChallengePage } from './js/challengePage.js';
+import { openDataTransfer, handleImportLink } from './js/dataTransfer.js';
 import { expectedTimeline, DIFFICULTIES as CHALLENGE_DIFFICULTIES } from './js/challengeCalc.js';
 import {
   computeUnit,
@@ -4037,6 +4038,12 @@ function buildScoreBonusPanel(unitScoreData) {
 
 const PRESETS_STORAGE_KEY = 'hoshidori_presets';
 
+/** Preset names are player text (and can arrive via backup files / transfer
+ *  links), so escape them before putting them into innerHTML. */
+function escapeHtml(text) {
+  return String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}
+
 function loadPresetsFromStorage() {
   try {
     const raw = localStorage.getItem(PRESETS_STORAGE_KEY);
@@ -4121,6 +4128,15 @@ function openPresetsPanel() {
   header.className = 'picker-search';
   header.innerHTML = `<div class="board-editor-title">Presets</div><div class="board-editor-subtitle">Saves the current leader, unit, their levels/bloom, and their board + connect effect selections.</div>`;
   box.appendChild(header);
+  const backupLink = document.createElement('button');
+  backupLink.type = 'button';
+  backupLink.className = 'board-btn dt-presets-link';
+  backupLink.textContent = 'Back up or move your presets \u2192';
+  backupLink.onclick = () => {
+    overlay.remove();
+    openDataTransfer();
+  };
+  header.appendChild(backupLink);
 
   const saveRow = document.createElement('div');
   saveRow.className = 'preset-save-row';
@@ -4189,7 +4205,7 @@ function openPresetsPanel() {
 
       const info = document.createElement('div');
       info.className = 'preset-row-info';
-      info.innerHTML = `<div class="preset-row-name">${preset.name}</div><div class="picker-item-sub">Leader: ${leaderCard?.shortName ?? '\u2014'} \u00b7 ${memberNames || 'no members'}</div><div class="picker-item-sub">${date}</div>`;
+      info.innerHTML = `<div class="preset-row-name">${escapeHtml(preset.name)}</div><div class="picker-item-sub">Leader: ${leaderCard?.shortName ?? '\u2014'} \u00b7 ${memberNames || 'no members'}</div><div class="picker-item-sub">${date}</div>`;
       row.appendChild(info);
 
       const actions = document.createElement('div');
@@ -4857,7 +4873,7 @@ function openComparePage() {
       row.className = 'preset-row';
       const info = document.createElement('div');
       info.className = 'preset-row-info';
-      info.innerHTML = `<div class="preset-row-name">${preset.name}</div><div class="picker-item-sub">${presetSummaryLine(preset)}</div>`;
+      info.innerHTML = `<div class="preset-row-name">${escapeHtml(preset.name)}</div><div class="picker-item-sub">${presetSummaryLine(preset)}</div>`;
       row.appendChild(info);
       const pickBtn = document.createElement('button');
       pickBtn.type = 'button';
@@ -6524,6 +6540,10 @@ function renderCardViewerListRow(d) {
 }
 
 async function main() {
+  // A #import=<data> transfer link (see js/dataTransfer.js) asks to save its
+  // data before anything else; not awaited so the site still loads behind it.
+  handleImportLink();
+  window.addEventListener('hashchange', handleImportLink);
   await loadData();
   loadGreenYellowBoards();
   renderSelectionRow();
@@ -6531,6 +6551,7 @@ async function main() {
 
   document.getElementById('presets-btn').addEventListener('click', openPresetsPanel);
   document.getElementById('compare-btn').addEventListener('click', openComparePage);
+  document.getElementById('backup-btn').addEventListener('click', openDataTransfer);
   document.getElementById('cost-calc-btn').addEventListener('click', openCostCalculator);
   document.getElementById('rank-calc-btn').addEventListener('click', openRankPage);
   document.getElementById('card-viewer-btn').addEventListener('click', openCardViewer);
