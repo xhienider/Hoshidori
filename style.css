@@ -3093,3 +3093,350 @@ header.masthead {
 .dt-status { min-height: 1.4em; margin-top: 6px; color: var(--blue-pale); }
 .dt-callout { margin-top: 14px; padding: 2px 12px 8px; border: 1px solid var(--orange-dim); border-radius: 8px; background: rgba(225, 90, 36, 0.06); }
 .dt-presets-link { display: inline-block; margin: 8px 0 0; padding: 4px 10px; }
+
+/* =====================================================================
+   2026-11 revamp: site menu, team toolbar, Builder tabs, song bar,
+   compact team bar
+   ===================================================================== */
+:root { --nav-h: 56px; }
+
+.site-nav {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--nav-h);
+  z-index: 105; /* above full pages (100, which start below the menu); pop-ups (.picker-overlay, 110) cover it */
+  background: rgba(7, 11, 18, 0.94);
+  backdrop-filter: blur(6px);
+  border-bottom: 1px solid var(--line);
+}
+.site-nav-inner {
+  max-width: 1680px;
+  height: 100%;
+  margin: 0 auto;
+  padding: 0 24px;
+  display: flex;
+  align-items: center;
+  gap: 28px;
+}
+.site-nav-brand {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  text-decoration: none;
+  flex-shrink: 0;
+}
+.site-nav-brand .masthead-title { font-size: 24px; }
+.site-nav-tagline {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.site-nav-menu {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+}
+.site-nav-link {
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: none;
+  color: var(--text-dim);
+  font-family: var(--font-body);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.site-nav-link:hover { color: var(--text); background: var(--panel-raised); }
+.site-nav-link.is-active,
+.site-nav-group.is-active > .site-nav-group-btn {
+  color: var(--orange);
+  background: rgba(225, 90, 36, 0.1);
+  border-color: var(--orange-dim);
+}
+.site-nav-group { position: relative; }
+.site-nav-dropdown {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  min-width: 230px;
+  display: flex;
+  flex-direction: column;
+  padding: 5px;
+  background: var(--panel-raised);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+}
+.site-nav-dropdown[hidden] { display: none; }
+.site-nav-item {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 11px;
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.site-nav-item:hover { background: var(--panel); color: var(--orange); }
+.site-nav-item.is-active { color: var(--orange); }
+.site-nav-hint { font-size: 11px; font-weight: 400; color: var(--text-faint); }
+.site-nav-toggle { display: none; }
+
+/* Pop-ups sit above the menu; full pages open below it so it stays usable everywhere. */
+.picker-overlay { z-index: 110; }
+.compare-page-overlay,
+.gy-manager-page { top: var(--nav-h); }
+
+.app-shell { padding-top: calc(var(--nav-h) + 22px); }
+
+/* ---- team toolbar + tabs ---- */
+.builder-toolbar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 6px 0 14px;
+}
+.builder-tabs {
+  display: flex;
+  gap: 2px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 14px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.builder-tabs::-webkit-scrollbar { display: none; }
+.builder-tab {
+  flex-shrink: 0;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  padding: 10px 16px;
+  color: var(--text-dim);
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.builder-tab:hover { color: var(--text); }
+.builder-tab.is-active { color: var(--orange); border-bottom-color: var(--orange); }
+.builder-panel[hidden] { display: none; }
+#challenge-tab.is-stale,
+#ranking-tab.is-stale { opacity: 0.5; transition: opacity 0.15s; }
+
+/* ---- song bar ---- */
+.song-bar {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 14px 22px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.song-bar.is-note { padding: 10px 16px; }
+.song-bar-note { color: var(--text-dim); font-size: 13px; }
+.song-bar-group { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.song-bar-song { flex: 0 1 380px; }
+.song-bar-label {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--text-faint);
+}
+.song-bar .slot {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 10px;
+  row-gap: 4px;
+  padding: 8px 12px;
+  margin: 0;
+}
+.song-bar .slot .slot-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.song-bar .slot-name { font-size: 14px; }
+.song-bar .difficulty-picker { margin: 0; }
+.song-bar .difficulty-btn { padding: 7px 12px; }
+.song-bar-sings {
+  align-self: center;
+  margin-bottom: 4px;
+  font-size: 12.5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+}
+.song-bar-sings.yes { color: #6ee7a8; border-color: rgba(110, 231, 168, 0.35); }
+.song-bar-sings.no { color: var(--text-dim); }
+
+/* ---- compact team bar (shown once the team row scrolls away) ---- */
+.team-mini {
+  position: fixed;
+  top: var(--nav-h);
+  left: 0;
+  right: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px max(24px, calc((100vw - 1680px) / 2 + 24px));
+  background: rgba(16, 21, 31, 0.96);
+  backdrop-filter: blur(6px);
+  border-bottom: 1px solid var(--line);
+}
+.team-mini[hidden] { display: none; }
+.team-mini-cards { display: flex; gap: 6px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.team-mini-card {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  height: 36px;
+  padding: 2px 10px 2px 2px;
+  background: var(--panel-raised);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.team-mini-card img { width: 30px; height: 30px; border-radius: 5px; object-fit: cover; }
+.team-mini-card.is-leader { border-color: var(--orange); }
+.team-mini-card.is-empty { padding: 0 12px; border-style: dashed; color: var(--text-faint); }
+.team-mini-card:hover { border-color: var(--orange-dim); }
+.team-mini-info { display: flex; align-items: center; gap: 14px; flex-shrink: 0; font-size: 12.5px; color: var(--text-dim); }
+.team-mini-score { font-family: var(--font-display); font-size: 18px; color: var(--orange); }
+.team-mini-score-label { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-faint); }
+.team-mini-up {
+  background: none;
+  border: 1px solid var(--line);
+  color: var(--text-dim);
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.team-mini-up:hover { color: var(--orange); border-color: var(--orange-dim); }
+
+/* ---- "Use this song" buttons + folded method notes ---- */
+.use-song-btn {
+  margin-left: 8px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  color: var(--text-dim);
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 2px 9px;
+  cursor: pointer;
+}
+.use-song-btn:hover { color: var(--orange); border-color: var(--orange-dim); }
+.song-ranking-table tr.is-current td { background: rgba(225, 90, 36, 0.08); }
+.how-note { margin-top: 12px; }
+.how-note > summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-dim);
+  list-style: none;
+}
+.how-note > summary::-webkit-details-marker { display: none; }
+.how-note > summary::before { content: '\25B8  '; }
+.how-note[open] > summary::before { content: '\25BE  '; }
+.how-note > summary:hover { color: var(--orange); }
+.how-note > .estimate-note { margin-top: 6px; }
+.challenge-embedded [data-floor] { scroll-margin-top: calc(var(--nav-h) + 60px); }
+
+/* ---- phones and narrow windows ---- */
+@media (max-width: 980px) {
+  .site-nav-tagline { display: none; }
+}
+@media (max-width: 860px) {
+  .site-nav-inner { justify-content: space-between; gap: 12px; padding: 0 14px; }
+  .site-nav-toggle {
+    display: inline-flex;
+    align-items: center;
+    height: 36px;
+    padding: 0 14px;
+    background: var(--panel-raised);
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .site-nav-menu {
+    display: none;
+    position: fixed;
+    top: var(--nav-h);
+    left: 0;
+    right: 0;
+    height: auto;
+    max-height: calc(100vh - var(--nav-h));
+    overflow-y: auto;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+    padding: 10px 14px 16px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+  }
+  .site-nav-menu.is-open { display: flex; }
+  .site-nav-link { height: 44px; font-size: 15px; }
+  .site-nav-group-btn { width: 100%; }
+  .site-nav-dropdown {
+    position: static;
+    box-shadow: none;
+    background: transparent;
+    border: none;
+    padding: 0 0 6px 14px;
+  }
+  .site-nav-item { padding: 10px 11px; font-size: 14px; }
+}
+@media (max-width: 700px) {
+  .app-shell { padding-left: 14px; padding-right: 14px; }
+  .builder-tab { padding: 10px 12px; font-size: 14px; }
+  .song-bar { padding: 10px 12px; gap: 10px 16px; }
+  .song-bar-song { flex-basis: 100%; }
+  .team-mini { padding: 5px 10px; }
+  .team-mini-card span { display: none; }
+  .team-mini-card { padding: 2px; }
+  .team-mini-song, .team-mini-up { display: none; }
+}
+
+/* Challenge Live / Song Ranking inside their Builder tabs: line up with the song bar. */
+.builder-panel .ca-disclaimer,
+.builder-panel .ca-controls,
+.builder-panel .challenge-status { margin-left: 0; margin-right: 0; }
+.builder-panel .ca-disclaimer { margin-top: 0; }
+.builder-panel .ca-main { padding-left: 0; padding-right: 0; }
+.song-bar .slot,
+.song-bar .difficulty-btn { min-height: 40px; }
+@media (max-width: 700px) {
+  .team-mini-score-label { display: none; }
+}

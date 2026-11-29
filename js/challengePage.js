@@ -2,8 +2,10 @@
  * Challenge Live page - every floor ("Stage") of the Live Stage tower, with which song and
  * difficulty lets the Builder's current unit reach the floor's Target Score.
  *
- * Standalone overlay like the Rank Calculator, but it scores the BUILDER'S team, so app.js
- * passes in everything team-specific as `ctx` (see openChallenge() in app.js):
+ * Since the 2026-11 revamp it renders inside the Builder's "Challenge Live" tab: app.js passes
+ * `ctx.mount` (a fresh element per render - removing it stops all background work) and
+ * `ctx.useSong(songId, difficulty)` (puts a song in the song bar). Without `mount` it still opens
+ * as a standalone overlay. Everything team-specific comes in `ctx` (see renderChallengeInto()):
  *   ready(), teamKey(), unitCharacterIds(), leaderCharacterId(), songById(id), characterName(id),
  *   evaluateSong(song, yellowMode) -> {unitScore, ...} | null   (no note density needed)
  *   scoreSong(evaluation, density) -> {difficulty: {level, auto, fc, max}}
@@ -79,26 +81,30 @@ const idle = (fn) =>
   typeof requestIdleCallback === 'function' ? requestIdleCallback(fn, { timeout: 200 }) : setTimeout(() => fn({ timeRemaining: () => 12 }), 0);
 
 export async function openChallengePage(ctx) {
-  const overlay = el('div', 'compare-page-overlay challenge-page');
-  document.body.appendChild(overlay);
-  document.body.style.overflow = 'hidden';
+  const embedded = !!ctx.mount;
+  const overlay = embedded ? ctx.mount : el('div', 'compare-page-overlay challenge-page');
   let job = 0; // bumped to cancel background work
-  const close = () => {
-    job++;
-    overlay.remove();
-    document.body.style.overflow = '';
-  };
-
-  const header = el('div', 'compare-page-header');
-  header.appendChild(el('div', 'board-editor-title', 'Challenge Live'));
-  const closeBtn = el('button', 'compare-page-close', '✕ Back to Builder');
-  closeBtn.type = 'button';
-  closeBtn.onclick = close;
-  header.appendChild(closeBtn);
-  overlay.appendChild(header);
+  if (embedded) {
+    overlay.classList.add('challenge-page', 'challenge-embedded');
+  } else {
+    document.body.appendChild(overlay);
+    document.body.style.overflow = 'hidden';
+    const close = () => {
+      job++;
+      overlay.remove();
+      document.body.style.overflow = '';
+    };
+    const header = el('div', 'compare-page-header');
+    header.appendChild(el('div', 'board-editor-title', 'Challenge Live'));
+    const closeBtn = el('button', 'compare-page-close', '✕ Back to Builder');
+    closeBtn.type = 'button';
+    closeBtn.onclick = close;
+    header.appendChild(closeBtn);
+    overlay.appendChild(header);
+  }
 
   if (!ctx.ready()) {
-    overlay.appendChild(el('div', 'empty-state', 'Select a leader and all 5 unit members in the Builder first.'));
+    overlay.appendChild(el('div', 'empty-state', 'Select a leader and all 5 unit members above first.'));
     return;
   }
 
@@ -115,7 +121,7 @@ export async function openChallengePage(ctx) {
   const unitIds = ctx.unitCharacterIds();
   const leaderId = ctx.leaderCharacterId();
   let settings = readSettings();
-  let expanded = null; // floor number shown in detail
+  let expanded = ctx.expanded ?? null; // floor number shown in detail (kept by app.js across re-renders in the tab)
   let c = cacheFor(`${ctx.teamKey()}|${settings.yellow}`);
 
   // ---- static parts -----------------------------------------------------------------------
@@ -216,6 +222,7 @@ export async function openChallengePage(ctx) {
 
   function jumpTo(number) {
     expanded = number;
+    ctx.onExpand?.(expanded);
     if (settings.filter === 'open' && number <= settings.cleared) settings = { ...settings, filter: 'all' };
     prioritise(floors.find((f) => f.number === number));
     render();
@@ -273,6 +280,7 @@ export async function openChallengePage(ctx) {
     row.dataset.floor = f.number;
     row.onclick = () => {
       expanded = expanded === f.number ? null : f.number;
+      ctx.onExpand?.(expanded);
       if (expanded) prioritise(f);
       render();
     };
@@ -371,6 +379,16 @@ export async function openChallengePage(ctx) {
         if (best && best.songId === songId && best.difficulty === d) tr.className = 'is-best';
         const dc = el('td');
         dc.appendChild(el('span', `challenge-diff cd-${d}`, `${DIFF_LABEL[d]} ${s.level}`));
+        if (ctx.useSong) {
+          const use = el('button', 'use-song-btn', 'Use');
+          use.type = 'button';
+          use.title = 'Put this song and difficulty in the song bar and open the Unit tab';
+          use.onclick = (e) => {
+            e.stopPropagation();
+            ctx.useSong(songId, d);
+          };
+          dc.appendChild(use);
+        }
         const cell = (val) => el('td', 'num' + (val >= f.clearScore ? ' meets' : ''), fmt(val));
         const vc = el('td');
         vc.appendChild(verdictChip(v.key, v.margin));
@@ -381,7 +399,7 @@ export async function openChallengePage(ctx) {
     t.appendChild(tb);
     box.appendChild(t);
     box.appendChild(
-      el('div', 'estimate-note', 'Scores include your bonus. Green figures reach the Target Score. The best pick is the safest tier; within FC or Luck the easiest chart wins.')
+      el('div', 'estimate-note', 'Scores include your bonus. Green figures reach the Target Score. The best pick is the safest tier; within FC or Luck the easiest chart wins.' + (ctx.useSong ? ' Use puts that song in the song bar and opens the Unit tab.' : ''))
     );
     return box;
   }
@@ -444,7 +462,7 @@ export async function openChallengePage(ctx) {
     // Phase 1: Unit Scores (and skill timelines) for every song - no fetch, done in idle slices.
     const toEval = order.filter((id) => !c.evals.has(id));
     const evalSlice = (deadline) => {
-      if (my !== job) return;
+      if (my !== job || !overlay.isConnected) return;
       while (toEval.length && deadline.timeRemaining() > 2) {
         const id = toEval.shift();
         const song = ctx.songById(id);
@@ -463,7 +481,7 @@ export async function openChallengePage(ctx) {
     if (expanded) prioritise(floors.find((f) => f.number === expanded));
     let running = 0;
     const pump = () => {
-      if (my !== job) return;
+      if (my !== job || !overlay.isConnected) return;
       while (running < FETCH_CONCURRENCY && queue.length) {
         const id = queue.shift();
         if (c.scores.has(id)) continue;

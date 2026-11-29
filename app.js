@@ -2216,6 +2216,32 @@ function renderSongSlot() {
   return slot;
 }
 
+/** Sets the song bar's song (and optionally its difficulty) - used by the song picker and the
+ *  "use this song" hand-offs from Song Ranking / Challenge Live. */
+function selectSong(songId, difficulty = null) {
+  if (songId !== state.songId) {
+    state.songId = songId;
+    if (state.yellowSource == null && state.manualYellowNodePercent != null) state.yellowSource = 'manual'; // keep a manual user on manual after the reset below
+    state.manualYellowNodePercent = null; // song-specific value - stale carry-over would silently corrupt the new song's calculation
+  }
+  if (difficulty && DIFFICULTIES.includes(difficulty)) state.difficulty = difficulty;
+  recompute();
+}
+
+/** Small foldable "How is this calculated?" box for the long method notes. */
+function makeHowNote(text) {
+  const details = document.createElement('details');
+  details.className = 'how-note';
+  const summary = document.createElement('summary');
+  summary.textContent = 'How is this calculated?';
+  details.appendChild(summary);
+  const body = document.createElement('div');
+  body.className = 'estimate-note';
+  body.textContent = text;
+  details.appendChild(body);
+  return details;
+}
+
 function openSongPicker() {
   const overlay = document.createElement('div');
   overlay.className = 'picker-overlay';
@@ -2278,11 +2304,8 @@ function openSongPicker() {
       item.appendChild(info);
 
       item.onclick = () => {
-        state.songId = s.id;
-        if (state.yellowSource == null && state.manualYellowNodePercent != null) state.yellowSource = 'manual'; // keep a manual user on manual after the reset below
-        state.manualYellowNodePercent = null; // song-specific value - stale carry-over would silently corrupt the new song's calculation
         overlay.remove();
-        recompute();
+        selectSong(s.id);
       };
       list.appendChild(item);
     }
@@ -2415,22 +2438,446 @@ function computeFullResult(team, songOverride) {
   return { leaderCard, unit, result, scoreSupport, baseStats, pureBaseStats, song: currentSong, combinedBonuses, pureActives, passiveProbUp };
 }
 
+// ---------------------------------------------------------------------------
+// Builder tabs (2026-11 revamp). The team row stays on top; below it, one tab
+// at a time is rendered for the current team - only the open tab does any work.
+// Unit / Skill Coverage / Events use the song bar's song + difficulty;
+// Challenge Live and Song Ranking pick their own songs.
+// ---------------------------------------------------------------------------
+const BUILDER_TABS = ['unit', 'coverage', 'events', 'challenge', 'ranking'];
+const SONG_TABS = new Set(['unit', 'coverage', 'events']);
+const TAB_STORAGE_KEY = 'hoshidori_builder_tab';
+function readStoredTab() {
+  try {
+    const t = localStorage.getItem(TAB_STORAGE_KEY);
+    return BUILDER_TABS.includes(t) ? t : 'unit';
+  } catch {
+    return 'unit';
+  }
+}
+state.activeTab = readStoredTab();
+let lastComputed = null;
+
 function recompute() {
   saveGreenYellowBoards();
   const computed = computeFullResult(state);
+  lastComputed = computed;
+  renderSongBar(computed);
+  renderTeamMini(computed);
+  renderActiveTab(computed);
+}
 
+const INCOMPLETE_TEXT = 'Select a leader and all 5 unit members above to see results.';
+
+function renderActiveTab(computed = lastComputed) {
+  switch (state.activeTab) {
+    case 'unit':
+      return renderUnitTab(computed);
+    case 'coverage':
+      return renderCoverageTab(computed);
+    case 'events':
+      return renderEventsTab(computed);
+    case 'challenge':
+    case 'ranking':
+      return scheduleTeamTab(computed);
+  }
+}
+
+function renderUnitTab(computed) {
   if (!computed) {
     const leaderCard = state.leader.cardId ? DATA.byId[state.leader.cardId] : null;
     renderInfoRowIncomplete(leaderCard);
-    coverageRowEl.innerHTML = '<div class="empty-state">Select a leader and all 5 unit members to see results.</div>';
     powerRowEl.innerHTML = '';
     return;
   }
-
-  const { leaderCard, unit, result, scoreSupport, baseStats, pureBaseStats } = computed;
+  const { leaderCard, unit, result, scoreSupport, baseStats } = computed;
   renderInfoRow(result, leaderCard, unit, scoreSupport, baseStats);
-  renderCoverageRow(result, unit, scoreSupport, pureBaseStats, baseStats);
   renderPowerRow(computed);
+}
+
+function renderCoverageTab(computed) {
+  if (!computed) {
+    coverageRowEl.className = 'panel';
+    coverageRowEl.innerHTML = `<div class="empty-state">${INCOMPLETE_TEXT}</div>`;
+    return;
+  }
+  renderCoverageRow(computed);
+}
+
+function renderEventsTab(computed) {
+  const host = document.getElementById('events-tab');
+  host.innerHTML = '';
+  if (!computed) {
+    host.innerHTML = `<div class="panel"><div class="empty-state">${INCOMPLETE_TEXT}</div></div>`;
+    return;
+  }
+  const songScore = computeSongScore(computed);
+  const panel = document.createElement('div');
+  panel.className = 'panel';
+  host.appendChild(panel);
+  if (!songScore) {
+    panel.innerHTML = '<div class="empty-state">Choose a song in the song bar above \u2014 the event points use its length and your score on it.</div>';
+    return;
+  }
+  if (!songScore.scoreData) {
+    panel.innerHTML =
+      songScore.noteDensityEntries === undefined
+        ? '<div class="empty-state">Loading the chart\u2026</div>'
+        : '<div class="empty-state">No chart data for this song and difficulty yet \u2014 pick another in the song bar.</div>';
+    return;
+  }
+  const eventEl = document.createElement('div');
+  eventEl.className = 'event-panel';
+  panel.appendChild(eventEl);
+  renderEventPanel(eventEl, {
+    unit: computed.unit,
+    song: songScore.song,
+    maxScore: songScore.scoreData.grandTotal,
+    autoScore: songScore.scoreData.autoTotal ?? null,
+    characterName: (id) => DATA.members.find((m) => m.characterId === id)?.characterName || id,
+  });
+}
+
+// Challenge Live and Song Ranking score many songs, so they re-render only when the team
+// itself changes (not on song-bar changes), a short pause after the last edit.
+let teamTabTimer = null;
+const teamTabRendered = { challenge: null, ranking: null }; // team key each tab last rendered for
+function scheduleTeamTab(computed) {
+  const tab = state.activeTab;
+  const host = document.getElementById(tab === 'challenge' ? 'challenge-tab' : 'ranking-tab');
+  if (!computed) {
+    teamTabRendered[tab] = null;
+    host.innerHTML = `<div class="panel"><div class="empty-state">${INCOMPLETE_TEXT}</div></div>`;
+    return;
+  }
+  const key = challengeTeamKey();
+  if (teamTabRendered[tab] === key && host.firstChild) return;
+  clearTimeout(teamTabTimer);
+  const first = !host.firstChild || teamTabRendered[tab] === null;
+  if (!first) host.classList.add('is-stale');
+  teamTabTimer = setTimeout(
+    () => {
+      if (state.activeTab !== tab) return;
+      host.classList.remove('is-stale');
+      host.innerHTML = '';
+      const mount = document.createElement('div');
+      host.appendChild(mount);
+      teamTabRendered[tab] = challengeTeamKey();
+      if (tab === 'challenge') renderChallengeInto(mount);
+      else renderRankingInto(mount);
+    },
+    first ? 0 : 400
+  );
+}
+
+function setTab(tab, { updateHash = true } = {}) {
+  if (!BUILDER_TABS.includes(tab)) tab = 'unit';
+  const changed = state.activeTab !== tab;
+  state.activeTab = tab;
+  try {
+    localStorage.setItem(TAB_STORAGE_KEY, tab);
+  } catch {
+    /* not remembered */
+  }
+  for (const btn of document.querySelectorAll('.builder-tab')) {
+    const on = btn.dataset.tab === tab;
+    btn.classList.toggle('is-active', on);
+    btn.setAttribute('aria-selected', on ? 'true' : 'false');
+  }
+  for (const panel of document.querySelectorAll('.builder-panel')) panel.hidden = panel.dataset.panel !== tab;
+  if (updateHash) {
+    try {
+      history.replaceState(null, '', `#builder/${tab}`);
+    } catch {
+      /* ignore */
+    }
+  }
+  if (changed || updateHash) {
+    renderSongBar(lastComputed);
+    renderActiveTab(lastComputed);
+  }
+}
+
+/** Song + difficulty for the song tabs; a one-line note on the tabs that pick their own songs. */
+function renderSongBar(computed) {
+  const bar = document.getElementById('song-bar');
+  if (!bar) return;
+  bar.innerHTML = '';
+  const usesSong = SONG_TABS.has(state.activeTab);
+  bar.classList.toggle('is-note', !usesSong);
+  if (!usesSong) {
+    const note = document.createElement('div');
+    note.className = 'song-bar-note';
+    note.textContent =
+      (state.activeTab === 'challenge' ? 'Challenge Live picks its own songs for each Stage.' : 'Song Ranking scores every song your leader sings.') +
+      ' The song bar is used by Unit, Skill Coverage and Events.';
+    bar.appendChild(note);
+    return;
+  }
+
+  const songGroup = document.createElement('div');
+  songGroup.className = 'song-bar-group song-bar-song';
+  const songLabel = document.createElement('div');
+  songLabel.className = 'song-bar-label';
+  songLabel.textContent = 'Song';
+  songGroup.appendChild(songLabel);
+  songGroup.appendChild(renderSongSlot());
+  bar.appendChild(songGroup);
+
+  const diffGroup = document.createElement('div');
+  diffGroup.className = 'song-bar-group';
+  const diffLabel = document.createElement('div');
+  diffLabel.className = 'song-bar-label';
+  diffLabel.textContent = 'Difficulty';
+  diffGroup.appendChild(diffLabel);
+  renderDifficultyPicker(diffGroup, recompute);
+  bar.appendChild(diffGroup);
+
+  const song = state.songId ? DATA.songs.find((sg) => sg.id === state.songId) : null;
+  const leaderCard = state.leader.cardId ? DATA.byId[state.leader.cardId] : null;
+  if (song && leaderCard) {
+    const sings = (song.characterIds || []).includes(leaderCard.characterId);
+    const chip = document.createElement('div');
+    chip.className = 'song-bar-sings ' + (sings ? 'yes' : 'no');
+    chip.textContent = sings ? `\u2713 ${leaderCard.shortName} sings this` : `\u2717 ${leaderCard.shortName} doesn\u2019t sing this`;
+    chip.title = sings
+      ? 'Your leader is a credited singer, so her singer-only Red board nodes count.'
+      : 'Your leader isn\u2019t a credited singer, so her singer-only Red board nodes don\u2019t count on this song.';
+    bar.appendChild(chip);
+  }
+}
+
+/** Compact team bar under the menu, shown once the full team row has scrolled away, so a card
+ *  can be swapped (tap a portrait) while looking at any tab. */
+function renderTeamMini(computed = lastComputed) {
+  const mini = document.getElementById('team-mini');
+  if (!mini) return;
+  mini.innerHTML = '';
+  const slots = [{ slot: state.leader, isLeader: true }, ...state.unit.map((u) => ({ slot: u, isLeader: false }))];
+  const list = document.createElement('div');
+  list.className = 'team-mini-cards';
+  for (const { slot, isLeader } of slots) {
+    const card = slot.cardId ? DATA.byId[slot.cardId] : null;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'team-mini-card' + (isLeader ? ' is-leader' : '') + (card ? '' : ' is-empty');
+    btn.title = card ? `${card.characterName} \u2014 ${card.cardSubtitle || ''} (tap to change)` : isLeader ? 'Choose leader' : 'Choose member';
+    if (card) {
+      const img = document.createElement('img');
+      img.src = `images/cards/${card.cardId}.webp`;
+      img.alt = '';
+      img.loading = 'lazy';
+      btn.appendChild(img);
+      const name = document.createElement('span');
+      name.textContent = card.shortName;
+      btn.appendChild(name);
+    } else {
+      btn.appendChild(document.createTextNode(isLeader ? 'L' : '+'));
+    }
+    btn.onclick = () => openPicker(slot, isLeader);
+    list.appendChild(btn);
+  }
+  mini.appendChild(list);
+
+  const info = document.createElement('div');
+  info.className = 'team-mini-info';
+  const song = state.songId ? DATA.songs.find((sg) => sg.id === state.songId) : null;
+  if (song && SONG_TABS.has(state.activeTab)) {
+    const songEl = document.createElement('span');
+    songEl.className = 'team-mini-song';
+    songEl.textContent = `${song.title} \u00b7 ${state.difficulty[0].toUpperCase() + state.difficulty.slice(1)}`;
+    info.appendChild(songEl);
+  }
+  if (computed) {
+    const score = computeUnitScoreBreakdown(computed, { quiet: true }).unitScore;
+    const scoreEl = document.createElement('span');
+    scoreEl.className = 'team-mini-score';
+    scoreEl.innerHTML = `<span class="team-mini-score-label">Unit Score</span> ${score.toLocaleString()}`;
+    info.appendChild(scoreEl);
+  }
+  const up = document.createElement('button');
+  up.type = 'button';
+  up.className = 'team-mini-up';
+  up.textContent = 'Edit team \u2191';
+  up.onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' });
+  info.appendChild(up);
+  mini.appendChild(info);
+}
+
+// ---------------------------------------------------------------------------
+// Site menu + page links. Every page has an address (#materials, #faq, ...);
+// opening one closes whatever page was open, and closing a page (its own
+// "Back to Builder" button, Escape, ...) puts the address back to the Builder.
+// ---------------------------------------------------------------------------
+const PAGE_OPENERS = {
+  compare: () => openComparePage(),
+  'board-manager': () => openGreenYellowBoardManager(),
+  materials: () => openMaterialsPage(),
+  'rank-calc': () => openRankPage(),
+  cards: () => openCardViewer(),
+  songs: () => openMusicViewer(),
+  'cost-calc': () => openCostCalculator(),
+  activity: () => openCharacterActivityView(),
+  backup: () => openDataTransfer(),
+  faq: () => openFaqFromHash(),
+};
+// Old addresses that are now Builder tabs.
+const ROUTE_ALIASES = { challenge: 'builder/challenge', 'song-ranking': 'builder/ranking', music: 'songs', 'card-viewer': 'cards' };
+
+function parseRoute(hash) {
+  let h = (hash || '').replace(/^#/, '');
+  if (h.startsWith('import=')) return null; // transfer link - js/dataTransfer.js handles it
+  if (ROUTE_ALIASES[h]) h = ROUTE_ALIASES[h];
+  if (h === '' || h === 'builder') return { page: 'builder', tab: null };
+  if (h.startsWith('builder/')) return { page: 'builder', tab: h.slice(8) };
+  if (/^faq(-[a-z0-9-]+)?$/.test(h)) return { page: 'faq' };
+  if (PAGE_OPENERS[h]) return { page: h };
+  return { page: 'builder', tab: null };
+}
+
+function openPages() {
+  return [...document.querySelectorAll('body > [data-page]')];
+}
+
+/** Closes every open page through its own close button (so its own clean-up runs). */
+function closeOpenPages(except = null) {
+  for (const el of openPages()) {
+    if (except && el.dataset.page === except) continue;
+    const btn = el.querySelector('.compare-page-close, .picker-close, .dt-close');
+    if (btn) btn.click();
+    if (el.isConnected) el.remove();
+  }
+  if (!openPages().length) document.body.style.overflow = '';
+}
+
+function route() {
+  const r = parseRoute(location.hash);
+  if (!r) return;
+  closeNavMenus();
+  // Some pages clear the address when they close (the FAQ does); keep the one being opened.
+  const wanted = location.hash;
+  const keepAddress = (hash) => {
+    if (location.hash !== hash) {
+      try {
+        history.replaceState(null, '', hash || location.pathname + location.search);
+      } catch {
+        /* ignore */
+      }
+    }
+  };
+  if (r.page === 'builder') {
+    closeOpenPages();
+    if (r.tab) setTab(r.tab, { updateHash: false });
+    keepAddress(r.tab ? `#builder/${state.activeTab}` : wanted); // old #challenge / #song-ranking links become tab addresses
+    updateNavActive();
+    return;
+  }
+  if (openPages().some((el) => el.dataset.page === r.page)) {
+    updateNavActive();
+    return;
+  }
+  closeOpenPages();
+  keepAddress(wanted);
+  const before = new Set(document.body.children);
+  PAGE_OPENERS[r.page]();
+  for (const el of document.body.children) if (!before.has(el) && el.tagName !== 'SCRIPT') el.dataset.page = r.page;
+  updateNavActive();
+}
+
+function updateNavActive() {
+  const pages = openPages();
+  const current = pages.length ? pages[pages.length - 1].dataset.page : 'builder';
+  for (const link of document.querySelectorAll('.site-nav [data-route]')) {
+    link.classList.toggle('is-active', link.dataset.route === current && !link.classList.contains('site-nav-brand'));
+    if (link.dataset.route === current) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+  for (const group of document.querySelectorAll('.site-nav-group')) {
+    group.classList.toggle('is-active', !!group.querySelector(`[data-route="${current}"]`));
+  }
+}
+
+function closeNavMenus() {
+  for (const group of document.querySelectorAll('.site-nav-group')) {
+    group.querySelector('.site-nav-dropdown').hidden = true;
+    group.querySelector('.site-nav-group-btn').setAttribute('aria-expanded', 'false');
+  }
+  const menu = document.getElementById('site-nav-menu');
+  const toggle = document.getElementById('site-nav-toggle');
+  if (menu && toggle) {
+    menu.classList.remove('is-open');
+    toggle.setAttribute('aria-expanded', 'false');
+  }
+}
+
+function setupSiteNav() {
+  const nav = document.getElementById('site-nav');
+  const toggle = document.getElementById('site-nav-toggle');
+  const menu = document.getElementById('site-nav-menu');
+  document.addEventListener('click', (e) => {
+    const groupBtn = e.target.closest('.site-nav-group-btn');
+    if (groupBtn) {
+      const dropdown = groupBtn.parentElement.querySelector('.site-nav-dropdown');
+      const willOpen = dropdown.hidden;
+      for (const g of document.querySelectorAll('.site-nav-group')) {
+        g.querySelector('.site-nav-dropdown').hidden = true;
+        g.querySelector('.site-nav-group-btn').setAttribute('aria-expanded', 'false');
+      }
+      dropdown.hidden = !willOpen;
+      groupBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+      return;
+    }
+    if (e.target.closest('#site-nav-toggle')) {
+      const open = !menu.classList.contains('is-open');
+      menu.classList.toggle('is-open', open);
+      toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+      return;
+    }
+    const link = e.target.closest('.site-nav a[data-route]');
+    if (link) {
+      // Clicking the page that's already showing (same address) still has to do something.
+      if (link.getAttribute('href') === location.hash || (link.dataset.route === 'builder' && !location.hash)) {
+        e.preventDefault();
+        route();
+      }
+      closeNavMenus();
+      return;
+    }
+    if (!nav.contains(e.target)) closeNavMenus();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeNavMenus();
+  });
+
+  // A page closed by itself -> the address goes back to the Builder, and the menu updates.
+  new MutationObserver((records) => {
+    let removed = false;
+    for (const r of records) for (const n of r.removedNodes) if (n.nodeType === 1 && n.dataset?.page) removed = true;
+    if (!removed) return;
+    const r = parseRoute(location.hash);
+    if (r && r.page !== 'builder' && !openPages().some((el) => el.dataset.page === r.page)) {
+      try {
+        history.replaceState(null, '', `#builder/${state.activeTab}`);
+      } catch {
+        /* ignore */
+      }
+    }
+    updateNavActive();
+  }).observe(document.body, { childList: true });
+
+  // The compact team bar appears once the full team row is out of view.
+  const strip = document.getElementById('team-strip');
+  const mini = document.getElementById('team-mini');
+  if (strip && mini && 'IntersectionObserver' in window) {
+    new IntersectionObserver(
+      ([entry]) => {
+        mini.hidden = entry.isIntersecting || entry.boundingClientRect.top > 0;
+      },
+      { rootMargin: `-${nav.offsetHeight || 56}px 0px 0px 0px` }
+    ).observe(strip);
+  }
+
+  for (const btn of document.querySelectorAll('.builder-tab')) btn.addEventListener('click', () => setTab(btn.dataset.tab));
 }
 
 /** Leader column content when the team isn't complete yet - song picking and a
@@ -2468,15 +2915,6 @@ function renderInfoRowIncomplete(leaderCard) {
   }
   leaderCol.appendChild(skillPanel);
 
-  const songPanel = document.createElement('div');
-  songPanel.className = 'panel-sm';
-  const songLabel = document.createElement('div');
-  songLabel.className = 'panel-label';
-  songLabel.textContent = 'Song';
-  songPanel.appendChild(songLabel);
-  songPanel.appendChild(renderSongSlot());
-  leaderCol.appendChild(songPanel);
-
   infoRowEl.appendChild(leaderCol);
 
   for (let i = 0; i < 5; i++) {
@@ -2510,26 +2948,20 @@ function renderInfoRow(result, leaderCard, unit, scoreSupport, baseStats) {
   unit.forEach((u, i) => rowA.appendChild(renderMemberStatsCard(baseStats[i], maxStat)));
   infoRowEl.appendChild(rowA);
 
-  // Row B: Song + Passive Skill, top-aligned (heights can differ).
+  // Row B: Unit Score (leader column; the song itself is in the song bar above
+  // the tabs) + Passive Skill, top-aligned (heights can differ).
   const rowB = document.createElement('div');
   rowB.className = 'member-grid info-subrow row-top';
-  const songPanel = document.createElement('div');
-  songPanel.className = 'panel-sm leader-accent';
-  const songLabel = document.createElement('div');
-  songLabel.className = 'panel-label';
-  songLabel.textContent = 'Song';
-  songPanel.appendChild(songLabel);
-  songPanel.appendChild(renderSongSlot());
-  rowB.appendChild(songPanel);
+  const unitScoreSlot = document.createElement('div');
+  unitScoreSlot.id = 'unit-score-slot'; // filled by renderPowerRow with the Unit Score
+  rowB.appendChild(unitScoreSlot);
   unit.forEach((u, i) => rowB.appendChild(renderMemberPassiveCard(result.passives[i], u.card)));
   infoRowEl.appendChild(rowB);
 
-  // Row C: Unit Score (under the Song) + Active Skill, top-aligned.
+  // Row C: (empty leader column) + Active Skill, top-aligned.
   const rowC = document.createElement('div');
   rowC.className = 'member-grid info-subrow row-top';
-  const unitScoreSlot = document.createElement('div');
-  unitScoreSlot.id = 'unit-score-slot'; // filled by renderPowerRow with the Unit Score
-  rowC.appendChild(unitScoreSlot);
+  rowC.appendChild(document.createElement('div'));
   unit.forEach((u, i) => rowC.appendChild(renderMemberActiveCard(result.actives[i], u.card, scoreSupport)));
   infoRowEl.appendChild(rowC);
 }
@@ -2578,14 +3010,6 @@ function renderInfoRowMobile(result, leaderCard, unit, scoreSupport, baseStats) 
   infoRowEl.appendChild(
     makeAccordionItem('leader', leaderCard, leaderCard.characterName, 'Leader', (body) => {
       body.appendChild(renderLeaderSkillCard(result, leaderCard));
-      const songPanel = document.createElement('div');
-      songPanel.className = 'panel-sm leader-accent';
-      const songLabel = document.createElement('div');
-      songLabel.className = 'panel-label';
-      songLabel.textContent = 'Song';
-      songPanel.appendChild(songLabel);
-      songPanel.appendChild(renderSongSlot());
-      body.appendChild(songPanel);
     })
   );
 
@@ -3192,28 +3616,14 @@ function renderFrequencyNodePanel(unit, song, duration, specialResults) {
   return wrap;
 }
 
-function renderCoverageRow(result, unit, scoreSupport, pureBaseStats, memberOnlyBaseStats) {
-  coverageRowEl.innerHTML = '';
-  coverageRowEl.className = 'panel';
-
-  const label = document.createElement('div');
-  label.className = 'panel-label';
-  label.textContent = 'Bonus Coverage \u00b7 Second-by-Second';
-  coverageRowEl.appendChild(label);
-
+/** Everything the Skill Coverage and Events tabs need for the song bar's song + difficulty:
+ *  the skill timeline and (once note density has loaded) the Max / Auto score timeline.
+ *  null without a song. `scoreData` is null while note density is still loading
+ *  (noteDensityEntries === undefined) or when the chart has no data (null). */
+function computeSongScore(computed) {
+  const { result, unit, scoreSupport, pureBaseStats, baseStats: memberOnlyBaseStats } = computed;
   const song = state.songId ? DATA.songs.find((s) => s.id === state.songId) : null;
-
-  if (!song) {
-    const empty = document.createElement('div');
-    empty.className = 'empty-state';
-    empty.textContent = 'Select a song above to simulate active skill uptime across the track.';
-    coverageRowEl.appendChild(empty);
-    return;
-  }
-
-  renderDifficultyPicker(coverageRowEl, recompute);
-  renderCoverageToggles(coverageRowEl);
-
+  if (!song) return null;
   const unitCards = unit.map((u) => u.card);
   const duration = song.playingSeconds || Math.max(...song.feverSeconds) + 15;
 
@@ -3236,7 +3646,6 @@ function renderCoverageRow(result, unit, scoreSupport, pureBaseStats, memberOnly
   // note density has actually loaded for this song/difficulty, and the song
   // carries both a difficulty rating and its own score coefficient.
   let scoreData = null;
-  let eventEl = null;
   if (Array.isArray(noteDensityEntries)) {
     const difficultyLevel = song.difficultyLevels?.[state.difficulty];
     const liveScoreCoefficientPermil = song.liveScoreCoefficientPermil;
@@ -3261,6 +3670,30 @@ function renderCoverageRow(result, unit, scoreSupport, pureBaseStats, memberOnly
       );
     }
   }
+  return { song, unitCards, duration, timeline, noteDensityEntries, scoreData };
+}
+
+function renderCoverageRow(computed) {
+  const { result, unit } = computed;
+  coverageRowEl.innerHTML = '';
+  coverageRowEl.className = 'panel';
+
+  const label = document.createElement('div');
+  label.className = 'panel-label';
+  label.textContent = 'Bonus Coverage \u00b7 Second-by-Second';
+  coverageRowEl.appendChild(label);
+
+  const songScore = computeSongScore(computed);
+  if (!songScore) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-state';
+    empty.textContent = 'Choose a song in the song bar above to simulate active skill uptime across the track.';
+    coverageRowEl.appendChild(empty);
+    return;
+  }
+  const { song, unitCards, duration, timeline, noteDensityEntries, scoreData } = songScore;
+
+  renderCoverageToggles(coverageRowEl);
 
   const cardCols = document.querySelectorAll('#selection-row .member-col');
   coverageRowEl.appendChild(
@@ -3303,22 +3736,11 @@ function renderCoverageRow(result, unit, scoreSupport, pureBaseStats, memberOnly
       windowStats + `<div class="coverage-stat"><div class="stat-num">${maxTotal.toLocaleString()}</div><div class="stat-label">Max total score</div></div>`;
     coverageRowEl.appendChild(windowScoreEl);
 
-    const scoreNote = document.createElement('div');
-    scoreNote.className = 'estimate-note';
-    scoreNote.textContent =
-      'These scores assume the yellow/Content-area singer-conditional board bonus is maxed at 10% for this song, regardless of your actual board setup - a reasonable assumption for a theoretical max, but not necessarily what you\u2019d actually score.';
-    coverageRowEl.appendChild(scoreNote);
-
-    // Event Points goes last, after the coverage-related panels (appended below).
-    eventEl = document.createElement('div');
-    eventEl.className = 'event-panel';
-    renderEventPanel(eventEl, {
-      unit,
-      song,
-      maxScore: scoreData.grandTotal,
-      autoScore: scoreData.autoTotal ?? null,
-      characterName: (id) => DATA.members.find((m) => m.characterId === id)?.characterName || id,
-    });
+    coverageRowEl.appendChild(
+      makeHowNote(
+        'These scores assume the yellow/Content-area singer-conditional board bonus is maxed at 10% for this song, regardless of your actual board setup - a reasonable assumption for a theoretical max, but not necessarily what you\u2019d actually score.'
+      )
+    );
   }
 
   coverageRowEl.appendChild(renderFrequencyNodePanel(unit, song, duration, result.specials));
@@ -3368,8 +3790,6 @@ function renderCoverageRow(result, unit, scoreSupport, pureBaseStats, memberOnly
     memberStatsWrap.appendChild(card);
   }
   coverageRowEl.appendChild(memberStatsWrap);
-
-  if (eventEl) coverageRowEl.appendChild(eventEl);
 }
 
 // ---------------------------------------------------------------------------
@@ -3897,10 +4317,9 @@ function renderPowerRow(computed) {
 
   panel.appendChild(grid);
 
-  const note = document.createElement('div');
-  note.className = 'estimate-note';
-  note.textContent =
-    'Member Parameter, Outfit Skill, Passive Skill, and Holomem Board Bonus are computed directly from real game data. Green comes from either your in-game figure (Manual) or the Board Manager\u2019s boards (switch on the Green Bonus row). Memory Bonus is the "Unit Stats %" from the Memory Stand screen, applied to Member Parameter only. Member Power-Up Bonus is the "Upgrade Bonus %" from the Member training screen, applied to Member Parameter + Outfit Skill + Passive Skill + Holomem Board Bonus + Memory Bonus. Enter both manually above.';
+  const note = makeHowNote(
+    'Member Parameter, Outfit Skill, Passive Skill, and Holomem Board Bonus are computed directly from real game data. Green comes from either your in-game figure (Manual) or the Board Manager\u2019s boards (switch on the Green Bonus row). Memory Bonus is the "Unit Stats %" from the Memory Stand screen, applied to Member Parameter only. Member Power-Up Bonus is the "Upgrade Bonus %" from the Member training screen, applied to Member Parameter + Outfit Skill + Passive Skill + Holomem Board Bonus + Memory Bonus. Enter both manually above.'
+  );
   panel.appendChild(note);
 
   panelsRow.appendChild(panel);
@@ -4023,10 +4442,9 @@ function buildScoreBonusPanel(unitScoreData) {
   addRow('Special Skill', lines.special, createInfoIcon('Scales with the Active Skill line and each equipped special\u2019s own magnitude/duration/rider.'));
   panel.appendChild(grid);
 
-  const note = document.createElement('div');
-  note.className = 'estimate-note';
-  note.textContent =
-    'Matches the in-game Unit Score Details screen\u2019s formula: a fixed 200-second synthetic timeline (not any real song), with Outfit/Passive/Board split via Adams\u2019 divisor apportionment. The special-skill gate-rider law is not yet modeled - a small, occasional accuracy gap on decks whose special skill has an unmet deck-composition condition.';
+  const note = makeHowNote(
+    'Matches the in-game Unit Score Details screen\u2019s formula: a fixed 200-second synthetic timeline (not any real song), with Outfit/Passive/Board split via Adams\u2019 divisor apportionment. The special-skill gate-rider law is not yet modeled - a small, occasional accuracy gap on decks whose special skill has an unmet deck-composition condition.'
+  );
   panel.appendChild(note);
 
   return panel;
@@ -4088,13 +4506,12 @@ function buildPresetFromCurrentState(name) {
     savedAt: Date.now(),
     leader: { ...state.leader },
     unit: state.unit.map((u) => ({ ...u })),
-    songId: state.songId,
+    // No songId / manual Yellow / Yellow source since the 2026-11 revamp: a preset is the team only,
+    // and the song (with its song-specific Yellow figure) belongs to the song bar.
     manualMemoryBonusPercent: state.manualMemoryBonusPercent,
     manualPowerUpBonusPercent: state.manualPowerUpBonusPercent,
     manualGreenBonus: state.manualGreenBonus,
-    manualYellowNodePercent: state.manualYellowNodePercent,
     greenSource: greenSourceOf(state), // which source this team uses - the Board Manager's boards themselves are saved separately (roster-wide)
-    yellowSource: yellowSourceOf(state),
     characterData,
   };
 }
@@ -4102,13 +4519,12 @@ function buildPresetFromCurrentState(name) {
 function applyPreset(preset) {
   state.leader = { ...preset.leader };
   state.unit = preset.unit.map((u) => ({ ...u }));
-  state.songId = preset.songId ?? null;
+  // The song bar keeps its song: older presets' songId, manual Yellow and Yellow source (song-specific)
+  // are ignored, so loading teams one after another compares them on the same song.
   state.manualMemoryBonusPercent = preset.manualMemoryBonusPercent ?? 0;
   state.manualPowerUpBonusPercent = preset.manualPowerUpBonusPercent ?? 0;
   state.manualGreenBonus = preset.manualGreenBonus ?? null;
-  state.manualYellowNodePercent = preset.manualYellowNodePercent ?? null;
   state.greenSource = preset.greenSource ?? null; // older presets: null -> default rule in greenSourceOf()
-  state.yellowSource = preset.yellowSource ?? null;
   for (const [characterId, data] of Object.entries(preset.characterData || {})) {
     state.boardSelections[characterId] = new Set(data.boardSelections || []);
     if (data.connectSelections) state.connectSelections[characterId] = data.connectSelections;
@@ -4477,8 +4893,17 @@ function scoreChallengeSong(ev, density) {
   return out;
 }
 
-function openChallenge() {
+let challengeExpandedStage = null; // the open Stage survives the tab re-rendering after a team change
+function renderChallengeInto(mount) {
   openChallengePage({
+    mount,
+    expanded: challengeExpandedStage,
+    onExpand: (n) => (challengeExpandedStage = n),
+    useSong: (songId, difficulty) => {
+      selectSong(songId, difficulty);
+      setTab('unit');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
     ready: () => !!state.leader.cardId && state.unit.every((u) => u.cardId),
     teamKey: challengeTeamKey,
     unitCharacterIds: () => state.unit.map((u) => DATA.byId[u.cardId]?.characterId).filter(Boolean),
@@ -4963,87 +5388,71 @@ const COST_CALC_ATTRS = [
   { key: 'attribute_3', label: 'Happy', cls: 'attr-happy' },
 ];
 
-function openSongRankingView() {
-  const overlay = document.createElement('div');
-  overlay.className = 'compare-page-overlay';
-  document.body.appendChild(overlay);
-  document.body.style.overflow = 'hidden';
-
-  const header = document.createElement('div');
-  header.className = 'compare-page-header';
-  header.innerHTML = `<div class="board-editor-title">Song Ranking</div>`;
-  const closeBtn = document.createElement('button');
-  closeBtn.type = 'button';
-  closeBtn.className = 'compare-page-close';
-  closeBtn.textContent = '\u2715 Back to Builder';
-  closeBtn.onclick = () => {
-    overlay.remove();
-    document.body.style.overflow = '';
-  };
-  header.appendChild(closeBtn);
-  overlay.appendChild(header);
-
+/** Song Ranking tab: every song the leader sings, ranked by Max total score (Expert and Hard).
+ *  "Use" puts that song + difficulty in the song bar and opens the Unit tab. */
+function renderRankingInto(main) {
+  main.innerHTML = '';
   const disclaimer = document.createElement('div');
   disclaimer.className = 'ca-disclaimer';
   disclaimer.innerHTML = `
     Ranks songs by theoretical max score (Expert and Hard only) for your <strong>current team</strong>,
     limited to songs your <strong>leader</strong> actually sings on \u2014 only those count toward
-    their scoring ranking. Recomputed fresh each time you open this (singer-conditional leader
-    board nodes mean deckPower itself can vary by song).
-  `;
-  overlay.appendChild(disclaimer);
+    their scoring ranking. <strong>Use</strong> puts a song in the song bar and opens the Unit tab.`;
+  main.appendChild(disclaimer);
 
-  const main = document.createElement('div');
-  main.className = 'ca-main';
-  overlay.appendChild(main);
+  const body = document.createElement('div');
+  main.appendChild(body);
 
   const leaderCard = state.leader.cardId ? DATA.byId[state.leader.cardId] : null;
-  const unitFilled = state.unit.every((u) => u.cardId);
-
-  if (!leaderCard || !unitFilled) {
-    const empty = document.createElement('div');
-    empty.className = 'empty-state';
-    empty.textContent = 'Select a leader and all 5 unit members in the builder first.';
-    main.appendChild(empty);
-    return;
-  }
-
   const loading = document.createElement('div');
   loading.className = 'empty-state';
-  loading.textContent = `Computing scores for every song ${leaderCard.characterName} sings on\u2026`;
-  main.appendChild(loading);
+  loading.textContent = `Computing scores for every song ${leaderCard?.characterName ?? 'your leader'} sings on\u2026`;
+  body.appendChild(loading);
 
   computeSongRankings().then((results) => {
-    if (!overlay.isConnected) return; // closed before this resolved
-    main.innerHTML = '';
+    if (!main.isConnected || !body.isConnected) return; // tab re-rendered or left before this resolved
+    body.innerHTML = '';
 
     if (!results.length) {
       const empty = document.createElement('div');
       empty.className = 'empty-state';
-      empty.textContent = `${leaderCard.characterName} doesn't sing on any song with usable chart data yet.`;
-      main.appendChild(empty);
+      empty.textContent = `${leaderCard?.characterName ?? 'Your leader'} doesn't sing on any song with usable chart data yet.`;
+      body.appendChild(empty);
       return;
     }
 
     const table = document.createElement('table');
     table.className = 'song-ranking-table';
     const thead = document.createElement('thead');
-    thead.innerHTML = '<tr><th>#</th><th>Song</th><th>Difficulty</th><th>Max Total Score</th></tr>';
+    thead.innerHTML = '<tr><th>#</th><th>Song</th><th>Difficulty</th><th>Max Total Score</th><th></th></tr>';
     table.appendChild(thead);
     const tbody = document.createElement('tbody');
     results.forEach((r, i) => {
       const tr = document.createElement('tr');
+      if (r.song.id === state.songId && r.difficulty === state.difficulty) tr.className = 'is-current';
       const diffClass = r.difficulty === 'expert' ? 'song-rank-diff-expert' : 'song-rank-diff-hard';
       tr.innerHTML = `
         <td>${i + 1}</td>
-        <td>${r.song.title}</td>
+        <td>${escapeHtml(r.song.title)}</td>
         <td><span class="${diffClass}">${r.difficulty[0].toUpperCase() + r.difficulty.slice(1)}</span></td>
         <td class="num">${r.maxTotalScore.toLocaleString()}</td>
+        <td></td>
       `;
+      const useBtn = document.createElement('button');
+      useBtn.type = 'button';
+      useBtn.className = 'use-song-btn';
+      useBtn.textContent = 'Use';
+      useBtn.title = 'Put this song and difficulty in the song bar and open the Unit tab';
+      useBtn.onclick = () => {
+        selectSong(r.song.id, r.difficulty);
+        setTab('unit');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      };
+      tr.lastElementChild.appendChild(useBtn);
       tbody.appendChild(tr);
     });
     table.appendChild(tbody);
-    main.appendChild(table);
+    body.appendChild(table);
   });
 }
 
@@ -6546,24 +6955,16 @@ async function main() {
   window.addEventListener('hashchange', handleImportLink);
   await loadData();
   loadGreenYellowBoards();
+  setupSiteNav();
   renderSelectionRow();
+  const startRoute = parseRoute(location.hash);
+  setTab(startRoute?.page === 'builder' && startRoute.tab ? startRoute.tab : state.activeTab, { updateHash: false });
   recompute();
+  // Every page has its own address: #materials, #faq-<id>, #builder/challenge, ...
+  window.addEventListener('hashchange', route);
+  route();
 
   document.getElementById('presets-btn').addEventListener('click', openPresetsPanel);
-  document.getElementById('compare-btn').addEventListener('click', openComparePage);
-  document.getElementById('backup-btn').addEventListener('click', openDataTransfer);
-  document.getElementById('cost-calc-btn').addEventListener('click', openCostCalculator);
-  document.getElementById('rank-calc-btn').addEventListener('click', openRankPage);
-  document.getElementById('card-viewer-btn').addEventListener('click', openCardViewer);
-  document.getElementById('music-viewer-btn').addEventListener('click', openMusicViewer);
-  document.getElementById('activity-btn').addEventListener('click', openCharacterActivityView);
-  document.getElementById('song-ranking-btn').addEventListener('click', openSongRankingView);
-  document.getElementById('board-manager-btn').addEventListener('click', openGreenYellowBoardManager);
-  document.getElementById('materials-btn').addEventListener('click', openMaterialsPage);
-  document.getElementById('faq-btn').addEventListener('click', () => openFaqPage());
-  document.getElementById('challenge-btn').addEventListener('click', openChallenge);
-  window.addEventListener('hashchange', openFaqFromHash);
-  openFaqFromHash(); // index.html#faq or #faq-<question id> opens the FAQ directly
   const syncTeamBtn = document.getElementById('sync-team-btn');
   syncTeamBtn.title = 'Replaces the leader\u2019s Red board and every unit member\u2019s Blue board with what the Materials Tracker has (one-way). Saved presets are not changed.';
   syncTeamBtn.addEventListener('click', async () => {
@@ -6581,24 +6982,6 @@ async function main() {
       syncTeamBtn.textContent = original;
       syncTeamBtn.disabled = false;
     }, 2500);
-  });
-
-  // "Tools" dropdown: click to toggle, click anywhere outside (or click any
-  // item inside, since every item opens a full-screen overlay anyway) closes
-  // it. No search/filtering - a flat list of 6 items doesn't need it.
-  // Single unified listener (not separate button/menu/document handlers
-  // coordinated via stopPropagation) - simpler and not dependent on event
-  // ordering between multiple listeners on overlapping elements.
-  const toolsBtn = document.getElementById('tools-dropdown-btn');
-  const toolsMenu = document.getElementById('tools-dropdown-menu');
-  document.addEventListener('click', (e) => {
-    if (toolsBtn.contains(e.target)) {
-      toolsMenu.hidden = !toolsMenu.hidden;
-      return;
-    }
-    if (!toolsMenu.hidden) {
-      toolsMenu.hidden = true;
-    }
   });
 
   // Re-render when crossing the mobile breakpoint (resize, orientation change,
