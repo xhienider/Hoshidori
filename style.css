@@ -3078,3 +3078,18 @@ header.masthead {
 .ev-boostplan-inputs .ev-target { width: 110px; }
 .ev-table .ev-ahead { color: var(--green-node); }
 .ev-table .ev-short { color: var(--yellow-node); }
+
+/* Backup & Transfer dialog (js/dataTransfer.js, 2026-11-29) */
+.dt-box { max-width: 520px; }
+.dt-body { padding: 4px 16px 14px; overflow-y: auto; font-size: 12.5px; color: var(--text-dim); }
+.dt-section-title { margin: 14px 0 6px; font-family: var(--font-display); font-size: 13px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text); }
+.dt-summary { margin: 0; padding-left: 18px; line-height: 1.6; color: var(--text); }
+.dt-summary .dt-empty { list-style: none; margin-left: -18px; color: var(--text-faint); }
+.dt-note { line-height: 1.5; margin: 4px 0; }
+.dt-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.dt-btn { margin-left: 0; padding: 7px 12px; font-size: 11px; }
+.dt-btn.dt-primary { border-color: var(--orange-dim); color: var(--orange); }
+.dt-btn.dt-primary:hover:not(:disabled) { background: var(--orange); color: #fff; }
+.dt-status { min-height: 1.4em; margin-top: 6px; color: var(--blue-pale); }
+.dt-callout { margin-top: 14px; padding: 2px 12px 8px; border: 1px solid var(--orange-dim); border-radius: 8px; background: rgba(225, 90, 36, 0.06); }
+.dt-presets-link { display: inline-block; margin: 8px 0 0; padding: 4px 10px; }
