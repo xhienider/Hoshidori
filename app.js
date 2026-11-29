@@ -8,6 +8,7 @@ import { renderEventPanel, currentPanelEvent, loadEvents } from './js/eventPage.
 import { autoScore } from './js/eventCalc.js';
 import { openChallengePage } from './js/challengePage.js';
 import { openDataTransfer, handleImportLink } from './js/dataTransfer.js';
+import { showMovedNotice } from './js/movedNotice.js';
 import { expectedTimeline, DIFFICULTIES as CHALLENGE_DIFFICULTIES } from './js/challengeCalc.js';
 import {
   computeUnit,
@@ -6540,6 +6541,8 @@ function renderCardViewerListRow(d) {
 }
 
 async function main() {
+  // Old site only: "Hoshidori has moved to hoshidori.gg" banner + how-to-move guide (js/movedNotice.js).
+  showMovedNotice();
   // A #import=<data> transfer link (see js/dataTransfer.js) asks to save its
   // data before anything else; not awaited so the site still loads behind it.
   handleImportLink();

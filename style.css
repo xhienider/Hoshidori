@@ -3093,3 +3093,71 @@ header.masthead {
 .dt-status { min-height: 1.4em; margin-top: 6px; color: var(--blue-pale); }
 .dt-callout { margin-top: 14px; padding: 2px 12px 8px; border: 1px solid var(--orange-dim); border-radius: 8px; background: rgba(225, 90, 36, 0.06); }
 .dt-presets-link { display: inline-block; margin: 8px 0 0; padding: 4px 10px; }
+
+/* ---- "We've moved" notice (old site only; js/movedNotice.js) ---- */
+.moved-banner {
+  position: sticky;
+  top: 0;
+  z-index: 60;
+  background: linear-gradient(90deg, #e15a24, #c2410c);
+  color: #fff;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+.moved-banner-inner {
+  max-width: 1680px;
+  margin: 0 auto;
+  padding: 10px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+}
+.moved-banner-text { font-size: 15px; line-height: 1.4; }
+.moved-banner-text b { font-weight: 700; }
+.moved-banner-text a { color: #fff; text-decoration: underline; }
+.moved-banner-text span { opacity: 0.92; }
+.moved-banner-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.moved-banner .moved-btn { background: rgba(255, 255, 255, 0.14); border-color: rgba(255, 255, 255, 0.55); color: #fff; }
+.moved-banner .moved-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.25); }
+.moved-banner .moved-primary { background: #fff; color: #b4380a; border-color: #fff; }
+.moved-banner .moved-primary:hover:not(:disabled) { background: #ffe9dd; }
+.moved-banner-status { max-width: 1680px; margin: 0 auto; padding: 0 24px; font-size: 12.5px; }
+.moved-banner-status:not(:empty) { padding-bottom: 8px; }
+.moved-btn {
+  padding: 8px 14px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--panel-raised);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.moved-btn:disabled { opacity: 0.6; cursor: default; }
+.moved-primary { background: var(--orange); border-color: var(--orange); color: #fff; }
+.moved-primary:hover:not(:disabled) { background: #f06a33; }
+.moved-box { max-width: 600px; }
+.moved-body { padding: 6px 20px 16px; overflow-y: auto; font-size: 14px; line-height: 1.6; color: var(--text-dim); }
+.moved-body b { color: var(--text); }
+.moved-body a { color: var(--orange); }
+.moved-steps { margin: 8px 0 12px; padding-left: 22px; }
+.moved-steps li + li { margin-top: 8px; }
+.moved-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 4px; }
+.moved-status { min-height: 1em; font-size: 12.5px; color: var(--text); }
+.moved-tips { margin-top: 14px; padding-top: 6px; border-top: 1px solid var(--line); }
+.moved-tips-title { margin: 12px 0 4px; font-family: var(--font-display); font-size: 13px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text); }
+.moved-tips ul { margin: 0; padding-left: 18px; font-size: 13px; }
+.moved-tips li + li { margin-top: 6px; }
+.moved-note { margin: 6px 0; font-size: 13px; }
+@media (max-width: 700px) {
+  .moved-banner-inner { padding: 10px 14px; }
+  .moved-banner-text { font-size: 14px; }
+  .moved-banner-text span { display: block; font-size: 12.5px; }
+  .moved-banner-status { padding: 0 14px; }
+}
+/* The old site's page can be wider than a phone screen; keep the notice within the visible screen. */
+.moved-banner { left: 0; box-sizing: border-box; }
+.moved-box { max-width: 600px; min-width: 0; box-sizing: border-box; }
+.moved-body { flex: 1 1 auto; min-height: 0; }
