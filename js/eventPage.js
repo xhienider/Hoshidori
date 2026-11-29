@@ -340,3 +340,77 @@ export function renderEventPanel(container, ctx) {
   if (targetEl) targetEl.onchange = () => rerender({ target: { ...(s.target || {}), [event.id]: Number(digits(targetEl)) || 0 } });
   if (bs && !ended) startTicker();
 }
+
+/**
+ * The Event Points numbers for one team without drawing the panel - used by Compare, which shows
+ * two teams side by side with the SAME event and settings (the ones saved by the Builder's Events
+ * tab: event, solo/multi, Live Boosts per live, HoloPassport, Highlight, score source, chapter
+ * holomem, held boosts / points so far). Mirrors renderEventPanel's maths.
+ * ctx: {unit: [{card, bloom}], song, maxScore, autoScore}
+ * Returns null when no event is running or announced.
+ */
+export async function eventPointsSummary(ctx) {
+  await loadEvents();
+  const s = readSettings();
+  const choices = selectableEvents(eventsData, todayIso());
+  if (!choices.length) return null;
+  const chosen = choices.find((c) => c.event.id === s.eventId) || choices[0];
+  const event = chosen.event;
+  const isUpcoming = chosen.status === 'upcoming';
+  const isSpotlight = event?.type === 'spotlight';
+  const holomems = event?.holomems || [];
+  const holomemId = holomems.includes(s.holomemId) ? s.holomemId : holomems[holomems.length - 1] || null;
+  const bonusHolomems = isSpotlight ? (holomemId ? [holomemId] : []) : holomems;
+  const eventType = EVENT_TYPES[event.type] ? event.type : 'point_rally';
+
+  const now = Date.now();
+  const bs = boostState(event, s, ctx.song, now);
+  const ended = bs ? bs.endMs <= now : false;
+  const showBoosts = !!bs && !isUpcoming && !ended;
+  const soFar = Number(s.soFar?.[event.id]) || 0;
+
+  const perCard = ctx.unit.map((u) => ({ card: u.card, ...cardEventBonus(u.card, u.bloom, event, bonusHolomems) }));
+  const earned = perCard.reduce((sum, c) => sum + c.total, 0);
+
+  const custom = Number(String(s.customScore).replace(/[^\d]/g, '')) || 0;
+  const scores = { auto: ctx.autoScore, max: ctx.maxScore, custom };
+  const source = s.source === 'custom' && !custom ? 'auto' : s.source === 'auto' && ctx.autoScore == null ? 'max' : s.source;
+  const ownScore = scores[source] || 0;
+
+  const boosts = Math.max(1, Math.min(10, Number(s.boosts) || 1));
+  const lengthPct = songLengthBonusPercent(ctx.song.playingSeconds || 0, boosts, s.highlight);
+  const common = { ownScore, eventType, earnedBonusPercent: earned, songLengthPercent: lengthPct, boosts, passport: s.passport };
+  const pointsFor = (extra) => (b) =>
+    eventPoints({ ...common, ...extra, boosts: b, songLengthPercent: songLengthBonusPercent(ctx.song.playingSeconds || 0, b, s.highlight) }).points;
+  const available = showBoosts ? bs.total : 0;
+  const row = (label, extra) => {
+    const r = eventPoints({ ...common, ...extra });
+    return {
+      label,
+      points: r.points,
+      badges: r.badges,
+      byEnd: showBoosts ? soFar + pointsFromBoosts(available, boosts, pointsFor(extra)).points : null,
+    };
+  };
+  const rows = s.multi
+    ? MULTI_RANKS.map(([name, room]) => row(name, { multi: true, roomScore: room }))
+    : [row(rankFor(ownScore, SOLO_RANKS), { multi: false })];
+
+  return {
+    event,
+    eventName: event.name,
+    typeLabel: EVENT_TYPES[eventType]?.label || eventType,
+    isUpcoming,
+    multi: !!s.multi,
+    boosts,
+    passport: !!s.passport,
+    highlight: !!s.highlight,
+    source,
+    earned,
+    perCard,
+    ownScore,
+    rows,
+    showBoosts,
+    boostsTotal: showBoosts ? bs.total : null,
+  };
+}

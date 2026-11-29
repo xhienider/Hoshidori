@@ -4,11 +4,21 @@ import { openMaterialsPage } from './js/materialsPage.js';
 import { readTrackerAccount, trackerCharacterIds, trackerAreaPositions, syncAreaIntoSet } from './js/materials.js';
 import { openRankPage } from './js/rankPage.js';
 import { openFaqPage, openFaqFromHash } from './js/faqPage.js';
-import { renderEventPanel, currentPanelEvent, loadEvents } from './js/eventPage.js';
+import { renderEventPanel, currentPanelEvent, loadEvents, eventPointsSummary } from './js/eventPage.js';
 import { autoScore } from './js/eventCalc.js';
 import { openChallengePage } from './js/challengePage.js';
 import { openDataTransfer, handleImportLink } from './js/dataTransfer.js';
-import { expectedTimeline, DIFFICULTIES as CHALLENGE_DIFFICULTIES } from './js/challengeCalc.js';
+import {
+  expectedTimeline,
+  DIFFICULTIES as CHALLENGE_DIFFICULTIES,
+  STORAGE_KEY as CHALLENGE_STORAGE_KEY,
+  normalizeSettings as normalizeChallengeSettings,
+  VERDICTS as CHALLENGE_VERDICTS,
+  bestOption,
+  floorBonusPermil,
+  withBonus,
+  gradeFor,
+} from './js/challengeCalc.js';
 import {
   computeUnit,
   mapSpecialSkillsToSong,
@@ -2170,7 +2180,7 @@ function resolveSingerNames(characterIds) {
     .join(', ');
 }
 
-function renderSongSlot() {
+function renderSongSlot(onPicked = null) {
   const song = state.songId ? DATA.songs.find((s) => s.id === state.songId) : null;
 
   const slot = document.createElement('div');
@@ -2212,7 +2222,7 @@ function renderSongSlot() {
 
   slot.appendChild(info);
 
-  slot.addEventListener('click', openSongPicker);
+  slot.addEventListener('click', () => openSongPicker(onPicked));
   return slot;
 }
 
@@ -2242,7 +2252,7 @@ function makeHowNote(text) {
   return details;
 }
 
-function openSongPicker() {
+function openSongPicker(onPicked = null) {
   const overlay = document.createElement('div');
   overlay.className = 'picker-overlay';
 
@@ -2306,6 +2316,7 @@ function openSongPicker() {
       item.onclick = () => {
         overlay.remove();
         selectSong(s.id);
+        onPicked?.();
       };
       list.appendChild(item);
     }
@@ -2435,7 +2446,7 @@ function computeFullResult(team, songOverride) {
 
   const scoreSupport = mergeScoreSupport(computeScoreSupport(result.passives), combinedBonuses.scoreSupportPermil, computeLeaderScoreSupport(result.leader));
 
-  return { leaderCard, unit, result, scoreSupport, baseStats, pureBaseStats, song: currentSong, combinedBonuses, pureActives, passiveProbUp };
+  return { leaderCard, unit, result, scoreSupport, baseStats, pureBaseStats, song: currentSong, combinedBonuses, pureActives, passiveProbUp, team };
 }
 
 // ---------------------------------------------------------------------------
@@ -2710,7 +2721,7 @@ function renderTeamMini(computed = lastComputed) {
 // "Back to Builder" button, Escape, ...) puts the address back to the Builder.
 // ---------------------------------------------------------------------------
 const PAGE_OPENERS = {
-  compare: () => openComparePage(),
+  compare: (r) => openComparePage(r?.tab),
   'board-manager': () => openGreenYellowBoardManager(),
   materials: () => openMaterialsPage(),
   'rank-calc': () => openRankPage(),
@@ -2730,6 +2741,7 @@ function parseRoute(hash) {
   if (ROUTE_ALIASES[h]) h = ROUTE_ALIASES[h];
   if (h === '' || h === 'builder') return { page: 'builder', tab: null };
   if (h.startsWith('builder/')) return { page: 'builder', tab: h.slice(8) };
+  if (h.startsWith('compare/')) return { page: 'compare', tab: h.slice(8) };
   if (/^faq(-[a-z0-9-]+)?$/.test(h)) return { page: 'faq' };
   if (PAGE_OPENERS[h]) return { page: h };
   return { page: 'builder', tab: null };
@@ -2773,13 +2785,14 @@ function route() {
     return;
   }
   if (openPages().some((el) => el.dataset.page === r.page)) {
+    if (r.page === 'compare' && r.tab) compareApi?.setTab(r.tab);
     updateNavActive();
     return;
   }
   closeOpenPages();
   keepAddress(wanted);
   const before = new Set(document.body.children);
-  PAGE_OPENERS[r.page]();
+  PAGE_OPENERS[r.page](r);
   for (const el of document.body.children) if (!before.has(el) && el.tagName !== 'SCRIPT') el.dataset.page = r.page;
   updateNavActive();
 }
@@ -3620,9 +3633,9 @@ function renderFrequencyNodePanel(unit, song, duration, specialResults) {
  *  the skill timeline and (once note density has loaded) the Max / Auto score timeline.
  *  null without a song. `scoreData` is null while note density is still loading
  *  (noteDensityEntries === undefined) or when the chart has no data (null). */
-function computeSongScore(computed) {
+function computeSongScore(computed, onDensityLoaded = recompute) {
   const { result, unit, scoreSupport, pureBaseStats, baseStats: memberOnlyBaseStats } = computed;
-  const song = state.songId ? DATA.songs.find((s) => s.id === state.songId) : null;
+  const song = computed.song ?? null;
   if (!song) return null;
   const unitCards = unit.map((u) => u.card);
   const duration = song.playingSeconds || Math.max(...song.feverSeconds) + 15;
@@ -3637,7 +3650,7 @@ function computeSongScore(computed) {
   });
   timeline._specials = result.specials; // stashed for buildCoverageTable's special-window highlighting
 
-  const noteDensityBySong = getNoteDensity(song.id);
+  const noteDensityBySong = getNoteDensity(song.id, onDensityLoaded);
   const noteDensityForDiff =
     noteDensityBySong === undefined ? undefined : noteDensityBySong === null ? null : noteDensityBySong[state.difficulty] ?? null;
   const noteDensityEntries = noteDensityForDiff == null ? noteDensityForDiff : noteDensityForDiff.perSecond;
@@ -3650,7 +3663,7 @@ function computeSongScore(computed) {
     const difficultyLevel = song.difficultyLevels?.[state.difficulty];
     const liveScoreCoefficientPermil = song.liveScoreCoefficientPermil;
     if (difficultyLevel != null && liveScoreCoefficientPermil != null) {
-      const deckPower = computeOverallPowerTotal(result, pureBaseStats, memberOnlyBaseStats);
+      const deckPower = computeOverallPowerTotal(result, pureBaseStats, memberOnlyBaseStats, computed.team || state);
       scoreData = computeScoreTimeline(
         timeline,
         noteDensityEntries,
@@ -3971,12 +3984,14 @@ function computeMemoryBonus(perMemberStats, percent) {
   return total;
 }
 
-function computeOverallPowerTotal(result, pureBaseStats, memberOnlyBaseStats) {
+/** Overall Power for a team's computed result. `team` (default: the Builder's) supplies the Memory /
+ *  Power-Up percentages and the Green source - Compare passes each side's own team. */
+function computeOverallPowerTotal(result, pureBaseStats, memberOnlyBaseStats, team = state) {
   const breakdown = computeOverallPowerBreakdown(result, pureBaseStats, memberOnlyBaseStats);
-  const memoryBonus = computeMemoryBonus(breakdown.perMemberStats, state.manualMemoryBonusPercent);
-  const green = effectiveGreenBonus(state, result);
+  const memoryBonus = computeMemoryBonus(breakdown.perMemberStats, team.manualMemoryBonusPercent || 0);
+  const green = effectiveGreenBonus(team, result);
   const holomemBoardBonus = effectiveHolomemBoardBonus(breakdown, green);
-  const powerUpBonus = computeMemberPowerUpBonus(breakdown, green, state.manualPowerUpBonusPercent);
+  const powerUpBonus = computeMemberPowerUpBonus(breakdown, green, team.manualPowerUpBonusPercent || 0);
   return breakdown.memberParameter + breakdown.outfitSkill + breakdown.passiveSkill + holomemBoardBonus + memoryBonus + powerUpBonus;
 }
 
@@ -3996,7 +4011,8 @@ function computeUnitScoreBreakdown(computed, opts = {}) {
   const { result, unit, pureBaseStats, baseStats: memberOnlyBaseStats, combinedBonuses, pureActives, passiveProbUp = {} } = computed;
   const unitCards = unit.map((u) => u.card);
 
-  const overallPower = computeOverallPowerTotal(result, pureBaseStats, memberOnlyBaseStats);
+  const team = computed.team || state;
+  const overallPower = computeOverallPowerTotal(result, pureBaseStats, memberOnlyBaseStats, team);
 
   const eOutfit = computeLeaderScoreSupport(result.leader); // percent
   const ePassive = computeScoreSupport(result.passives); // percent
@@ -4058,8 +4074,8 @@ function computeUnitScoreBreakdown(computed, opts = {}) {
   // against three independent real (yellow%, Board%) data points across two
   // differently-built teams (785, 646, and 198 - all matched precisely).
   // opts.yellowPercent (Challenge Live page) overrides the Builder's own song + source switch.
-  const scoreSong = state.songId ? DATA.songs.find((sg) => sg.id === state.songId) : null;
-  const yellowPercent = opts.yellowPercent ?? effectiveYellowPercent(state, scoreSong); // manual figure or live Board Manager value (source switch)
+  const scoreSong = computed.song ?? null; // the song this result was computed for (Builder: the song bar's)
+  const yellowPercent = opts.yellowPercent ?? effectiveYellowPercent(team, scoreSong); // manual figure or live Board Manager value (source switch)
   if (yellowPercent) {
     const eff3 = yellowPercent * 10; // percent -> permil
     const otherLinesSum = activeResult.activePermil + outfitPermil + passivePermil + specialResult.specialPermil;
@@ -4683,9 +4699,15 @@ function presetToTeamState(preset) {
   return {
     leader: preset.leader,
     unit: preset.unit,
-    songId: preset.songId ?? null,
+    songId: state.songId, // the song bar's song (presets don't keep a song since the 2026-11 revamp)
     boardSelections,
     connectSelections,
+    manualMemoryBonusPercent: preset.manualMemoryBonusPercent ?? 0,
+    manualPowerUpBonusPercent: preset.manualPowerUpBonusPercent ?? 0,
+    manualGreenBonus: preset.manualGreenBonus ?? null,
+    greenSource: preset.greenSource ?? null,
+    yellowSource: 'board', // no song-specific Yellow figure in a preset: use the Board Manager's for the song
+    manualYellowNodePercent: null,
   };
 }
 
@@ -4700,79 +4722,6 @@ function presetSummaryLine(preset) {
   return `Leader: ${leaderCard?.shortName ?? '\u2014'} \u00b7 ${memberNames || 'no members'}`;
 }
 
-/** Builds one team column for the compare page: leader on top, 5 members
- *  stacked vertically below, each showing portrait + name + subtitle. */
-function renderCompareTeamColumn(side, preset, computed, onChoosePreset) {
-  const col = document.createElement('div');
-  col.className = 'compare-team-col compare-side-' + side;
-
-  if (!preset) {
-    const chooseBtn = document.createElement('button');
-    chooseBtn.type = 'button';
-    chooseBtn.className = 'board-btn compare-choose-btn';
-    chooseBtn.textContent = `Choose Preset ${side === 'a' ? '1' : '2'}`;
-    chooseBtn.onclick = onChoosePreset;
-    col.appendChild(chooseBtn);
-    return col;
-  }
-
-  const changeBtn = document.createElement('button');
-  changeBtn.type = 'button';
-  changeBtn.className = 'compare-change-btn';
-  changeBtn.textContent = `${preset.name} (change)`;
-  changeBtn.onclick = onChoosePreset;
-  col.appendChild(changeBtn);
-
-  if (!computed) {
-    const warn = document.createElement('div');
-    warn.className = 'empty-state';
-    warn.textContent = 'Missing leader or unit.';
-    col.appendChild(warn);
-    return col;
-  }
-
-  const makeMemberRow = (card, roleLabel) => {
-    const row = document.createElement('div');
-    row.className = 'compare-member-row';
-    const portrait = document.createElement('img');
-    portrait.className = 'compare-member-portrait';
-    portrait.src = `images/cards/${card.cardId}.webp`;
-    portrait.alt = card.characterName;
-    portrait.loading = 'lazy';
-    const info = document.createElement('div');
-    info.className = 'compare-member-info';
-    info.innerHTML = `<div class="compare-member-name">${card.characterName}</div><div class="compare-member-role">${roleLabel}</div>`;
-    if (side === 'a') {
-      row.appendChild(portrait);
-      row.appendChild(info);
-    } else {
-      row.appendChild(info);
-      row.appendChild(portrait);
-    }
-    return row;
-  };
-
-  col.appendChild(makeMemberRow(computed.leaderCard, 'Leader'));
-  const divider = document.createElement('div');
-  divider.className = 'compare-team-divider';
-  col.appendChild(divider);
-  for (const u of computed.unit) {
-    col.appendChild(makeMemberRow(u.card, u.card.cardSubtitle || ''));
-  }
-
-  return col;
-}
-
-function computeComparePower(preset, computed) {
-  const breakdown = computeOverallPowerBreakdown(computed.result, computed.pureBaseStats, computed.baseStats);
-  const memoryBonus = computeMemoryBonus(breakdown.perMemberStats, preset.manualMemoryBonusPercent || 0);
-  const green = effectiveGreenBonus(preset, computed.result);
-  const holomemBoardBonus = effectiveHolomemBoardBonus(breakdown, green);
-  const powerUpBonus = computeMemberPowerUpBonus(breakdown, green, preset.manualPowerUpBonusPercent || 0);
-  const total = breakdown.memberParameter + breakdown.outfitSkill + breakdown.passiveSkill + holomemBoardBonus + memoryBonus + powerUpBonus;
-  return { ...breakdown, holomemBoardBonus, memoryBonus, powerUpBonus, total };
-}
-
 /**
  * Ranks songs by theoretical max score (Expert + Hard only) for the CURRENT
  * team, restricted to songs the current leader actually sings on - only
@@ -4781,8 +4730,8 @@ function computeComparePower(preset, computed) {
  * board nodes can make deckPower itself vary by song.
  * @returns {{song:object, difficulty:string, maxTotalScore:number}[]} sorted descending
  */
-async function computeSongRankings() {
-  const leaderCard = state.leader.cardId ? DATA.byId[state.leader.cardId] : null;
+async function computeSongRankings(team = state) {
+  const leaderCard = team.leader.cardId ? DATA.byId[team.leader.cardId] : null;
   if (!leaderCard) return [];
   const eligibleSongs = DATA.songs.filter((s) => s.characterIds?.includes(leaderCard.characterId));
   if (!eligibleSongs.length) return [];
@@ -4791,12 +4740,12 @@ async function computeSongRankings() {
 
   const results = [];
   for (const song of eligibleSongs) {
-    const computed = computeFullResult(state, song);
+    const computed = computeFullResult(team, song);
     if (!computed) continue;
     const noteDensityBySong = NOTE_DENSITY_CACHE[song.id];
     if (!noteDensityBySong) continue;
 
-    const deckPower = computeOverallPowerTotal(computed.result, computed.pureBaseStats, computed.baseStats);
+    const deckPower = computeOverallPowerTotal(computed.result, computed.pureBaseStats, computed.baseStats, team);
     const unitCards = computed.unit.map((u) => u.card);
     const duration = song.playingSeconds || Math.max(...song.feverSeconds) + 15;
     const timeline = simulateActiveTimeline({
@@ -4835,30 +4784,30 @@ async function computeSongRankings() {
 // ---------------------------------------------------------------------------
 
 /** Everything that changes the team's scores, as one string - the Challenge Live cache key. */
-function challengeTeamKey() {
+function challengeTeamKey(team = state) {
   const sets = (o) => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [k, v instanceof Set ? [...v].sort() : v]));
   return JSON.stringify({
-    leader: state.leader,
-    unit: state.unit,
-    board: sets(state.boardSelections),
-    connect: state.connectSelections,
-    gy: sets(state.greenYellowBoardSelections),
+    leader: team.leader,
+    unit: team.unit,
+    board: sets(team.boardSelections),
+    connect: team.connectSelections,
+    gy: sets(state.greenYellowBoardSelections), // roster-wide (Board Manager)
     gyc: state.greenYellowConnectSelections,
-    mem: state.manualMemoryBonusPercent,
-    pu: state.manualPowerUpBonusPercent,
-    green: [greenSourceOf(state), state.manualGreenBonus],
+    mem: team.manualMemoryBonusPercent,
+    pu: team.manualPowerUpBonusPercent,
+    green: [greenSourceOf(team), team.manualGreenBonus],
   });
 }
 
 /** Song-level part of a Challenge Live song (no note density needed): the Unit Score for that
  *  song (singer-conditional Red nodes + that song's Yellow) and the skill timelines. `yellowMode`
  *  'board' = Board Manager Yellow for this song, 'max' = assume the 10% cap. */
-function evaluateChallengeSong(song, yellowMode) {
-  const computed = computeFullResult(state, song);
+function evaluateChallengeSong(song, yellowMode, team = state) {
+  const computed = computeFullResult(team, song);
   if (!computed) return null;
   const yellowPercent = yellowMode === 'max' ? 10 : computeBoardManagerYellow(song).percent;
   const unitScore = computeUnitScoreBreakdown(computed, { yellowPercent, quiet: true }).unitScore;
-  const deckPower = computeOverallPowerTotal(computed.result, computed.pureBaseStats, computed.baseStats);
+  const deckPower = computeOverallPowerTotal(computed.result, computed.pureBaseStats, computed.baseStats, team);
   const duration = song.playingSeconds || Math.max(...song.feverSeconds) + 15;
   const timeline = simulateActiveTimeline({
     activeResults: computed.result.actives,
@@ -4957,172 +4906,223 @@ function computeCompareCoverage(computed, song) {
   return { duration, noBonusSeconds, noBonusDuringSpecial, peakBonus, avgBonus, perMember, songTitle: song.title };
 }
 
-/** A single scoreboard-style row: value A on the left, label centered, value
- *  B on the right - the "in-between" comparison format the layout calls for,
- *  rather than two separate side-by-side blocks. */
-function compareRow(label, valueA, valueB, highlightHigher) {
-  const row = document.createElement('div');
-  row.className = 'compare-row';
-  const aEl = document.createElement('span');
-  aEl.className = 'compare-row-value compare-row-value-a';
-  const bEl = document.createElement('span');
-  bEl.className = 'compare-row-value compare-row-value-b';
-  aEl.textContent = valueA;
-  bEl.textContent = valueB;
-  if (highlightHigher) {
-    const numA = parseFloat(String(valueA).replace(/[^0-9.-]/g, ''));
-    const numB = parseFloat(String(valueB).replace(/[^0-9.-]/g, ''));
-    if (!Number.isNaN(numA) && !Number.isNaN(numB) && numA !== numB) {
-      (numA > numB ? aEl : bEl).classList.add('compare-row-value-winner');
-    }
+// ---------------------------------------------------------------------------
+// Compare (2026-11 revamp): Team A | the Builder's tabs | Team B.
+// Each side is the Builder's current team or a saved preset. Song and difficulty are the
+// song bar's (shared with the Builder). Every tab shows both teams with the same settings.
+// ---------------------------------------------------------------------------
+const COMPARE_TABS = ['unit', 'coverage', 'events', 'challenge', 'ranking'];
+const COMPARE_TAB_LABELS = { unit: 'Unit', coverage: 'Skill Coverage', events: 'Events', challenge: 'Challenge Live', ranking: 'Song Ranking' };
+const COMPARE_TAB_KEY = 'hoshidori_compare_tab';
+// Which team each side shows: {kind: 'builder'} | {kind: 'preset', name, savedAt}. Kept while the site is open.
+const compareSides = { a: { kind: 'builder' }, b: null };
+let compareApi = null; // set while the Compare page is open (lets the router switch its tab)
+
+function readCompareTab() {
+  try {
+    const t = localStorage.getItem(COMPARE_TAB_KEY);
+    return COMPARE_TABS.includes(t) ? t : 'unit';
+  } catch {
+    return 'unit';
   }
-  const labelEl = document.createElement('span');
-  labelEl.className = 'compare-row-label';
-  labelEl.textContent = label;
-  row.appendChild(aEl);
-  row.appendChild(labelEl);
-  row.appendChild(bEl);
-  return row;
 }
 
-function renderCompareMiddle(preset1, computed1, preset2, computed2, songA, songB, onChangeSongA, onChangeSongB) {
-  const middle = document.createElement('div');
-  middle.className = 'compare-middle-col';
+function builderTeamComplete() {
+  return !!state.leader.cardId && state.unit.every((u) => u.cardId);
+}
 
-  // Overall Power
-  const powerPanel = document.createElement('div');
-  powerPanel.className = 'panel compare-mid-panel';
-  const powerLabel = document.createElement('div');
-  powerLabel.className = 'panel-label';
-  powerLabel.textContent = 'Overall Power';
-  powerPanel.appendChild(powerLabel);
+/** {label, team, computed} for one side, or null when the side isn't set / its preset is gone. */
+function resolveCompareSide(spec) {
+  if (!spec) return null;
+  if (spec.kind === 'builder') {
+    return { label: 'Builder team', isBuilder: true, team: state, computed: computeFullResult(state) };
+  }
+  const preset = loadPresetsFromStorage().find((p) => p.savedAt === spec.savedAt && p.name === spec.name);
+  if (!preset) return null;
+  const team = presetToTeamState(preset);
+  return { label: preset.name, isBuilder: false, team, computed: computeFullResult(team) };
+}
 
-  const powerA = computeComparePower(preset1, computed1);
-  const powerB = computeComparePower(preset2, computed2);
+function computeComparePower(team, computed) {
+  const breakdown = computeOverallPowerBreakdown(computed.result, computed.pureBaseStats, computed.baseStats);
+  const memoryBonus = computeMemoryBonus(breakdown.perMemberStats, team.manualMemoryBonusPercent || 0);
+  const green = effectiveGreenBonus(team, computed.result);
+  const holomemBoardBonus = effectiveHolomemBoardBonus(breakdown, green);
+  const powerUpBonus = computeMemberPowerUpBonus(breakdown, green, team.manualPowerUpBonusPercent || 0);
+  const total = breakdown.memberParameter + breakdown.outfitSkill + breakdown.passiveSkill + holomemBoardBonus + memoryBonus + powerUpBonus;
+  return { ...breakdown, holomemBoardBonus, memoryBonus, powerUpBonus, total };
+}
 
-  const totalRow = document.createElement('div');
-  totalRow.className = 'compare-row compare-row-total';
-  totalRow.innerHTML = `<span class="compare-row-value compare-row-value-a ${powerA.total >= powerB.total ? 'compare-row-value-winner' : ''}">${powerA.total.toLocaleString()}</span><span class="compare-row-label">Total</span><span class="compare-row-value compare-row-value-b ${powerB.total > powerA.total ? 'compare-row-value-winner' : ''}">${powerB.total.toLocaleString()}</span>`;
-  powerPanel.appendChild(totalRow);
+/** A Team A | Team B | difference table. rows: [{label, a, b, fmt?, higherIsBetter?, strong?, sub?}] */
+function compareTable(rows, { aLabel = 'Team A', bLabel = 'Team B', diffLabel = 'B vs A' } = {}) {
+  const table = document.createElement('table');
+  table.className = 'cmp-table';
+  table.innerHTML = `<thead><tr><th></th><th class="n">${escapeHtml(aLabel)}</th><th class="n">${escapeHtml(bLabel)}</th><th class="n">${escapeHtml(diffLabel)}</th></tr></thead>`;
+  const tbody = document.createElement('tbody');
+  for (const r of rows) {
+    const tr = document.createElement('tr');
+    if (r.strong) tr.className = 'cmp-strong';
+    if (r.sub) tr.classList.add('cmp-sub');
+    if (r.section) {
+      tr.className = 'cmp-section';
+      tr.innerHTML = `<td colspan="4">${escapeHtml(r.section)}</td>`;
+      tbody.appendChild(tr);
+      continue;
+    }
+    const f = r.fmt || ((v) => (v == null ? '—' : Math.round(v).toLocaleString()));
+    const better = r.higherIsBetter === false ? -1 : r.higherIsBetter === null ? 0 : 1;
+    const has = r.a != null && r.b != null;
+    const d = has ? r.b - r.a : null;
+    const winA = has && better && d !== 0 && (d < 0) === better > 0;
+    const winB = has && better && d !== 0 && !winA;
+    let diffText = '—';
+    let diffClass = '';
+    if (has) {
+      if (Math.abs(d) < 1e-9) diffText = 'same';
+      else {
+        const pct = r.a ? ` <span class="cmp-pct">(${d > 0 ? '+' : '\u2212'}${Math.abs((d / r.a) * 100).toFixed(1)}%)</span>` : '';
+        diffText = `${d > 0 ? '+' : '−'}${f(Math.abs(d))}${r.noPct ? '' : pct}`;
+        diffClass = better ? ((d > 0) === better > 0 ? 'cmp-up' : 'cmp-down') : '';
+      }
+    }
+    tr.innerHTML = `<td>${escapeHtml(r.label)}</td><td class="n${winA ? ' cmp-win' : ''}">${f(r.a)}</td><td class="n${winB ? ' cmp-win' : ''}">${f(r.b)}</td><td class="n ${diffClass}">${diffText}</td>`;
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody);
+  return table;
+}
 
-  powerPanel.appendChild(compareRow('Member Parameter', powerA.memberParameter.toLocaleString(), powerB.memberParameter.toLocaleString(), true));
-  powerPanel.appendChild(compareRow('Outfit Skill', powerA.outfitSkill.toLocaleString(), powerB.outfitSkill.toLocaleString(), true));
-  powerPanel.appendChild(compareRow('Passive Skill', powerA.passiveSkill.toLocaleString(), powerB.passiveSkill.toLocaleString(), true));
-  powerPanel.appendChild(compareRow('Holomem Board Bonus', powerA.holomemBoardBonus.toLocaleString(), powerB.holomemBoardBonus.toLocaleString(), true));
-  powerPanel.appendChild(compareRow('Memory Bonus', powerA.memoryBonus.toLocaleString(), powerB.memoryBonus.toLocaleString(), true));
-  powerPanel.appendChild(compareRow('Member Power-Up Bonus', powerA.powerUpBonus.toLocaleString(), powerB.powerUpBonus.toLocaleString(), true));
-  middle.appendChild(powerPanel);
+function openCompareSidePicker(side, onDone) {
+  const overlay = document.createElement('div');
+  overlay.className = 'picker-overlay';
+  const box = document.createElement('div');
+  box.className = 'picker-box';
+  const header = document.createElement('div');
+  header.className = 'picker-search';
+  header.innerHTML = `<div class="board-editor-title">Team ${side.toUpperCase()}</div><div class="board-editor-subtitle">Your current Builder team or a saved preset.</div>`;
+  box.appendChild(header);
+  const list = document.createElement('div');
+  list.className = 'picker-list';
+  const addRow = (title, sub, spec, disabled = false) => {
+    const row = document.createElement('div');
+    row.className = 'preset-row';
+    const info = document.createElement('div');
+    info.className = 'preset-row-info';
+    info.innerHTML = `<div class="preset-row-name">${escapeHtml(title)}</div><div class="picker-item-sub">${escapeHtml(sub)}</div>`;
+    row.appendChild(info);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'board-btn';
+    btn.textContent = 'Choose';
+    btn.disabled = disabled;
+    btn.onclick = () => {
+      compareSides[side] = spec;
+      overlay.remove();
+      onDone();
+    };
+    row.appendChild(btn);
+    list.appendChild(row);
+  };
+  addRow(
+    'Builder team',
+    builderTeamComplete() ? presetSummaryLine(state) : 'Pick a leader and 5 members in the Team Builder first',
+    { kind: 'builder' },
+    !builderTeamComplete()
+  );
+  const presets = loadPresetsFromStorage();
+  if (!presets.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-state';
+    empty.textContent = 'No saved presets yet — save one with the Presets button in the Team Builder.';
+    list.appendChild(empty);
+  }
+  for (const preset of presets) addRow(preset.name, presetSummaryLine(preset), { kind: 'preset', name: preset.name, savedAt: preset.savedAt });
+  box.appendChild(list);
+  const close = document.createElement('div');
+  close.className = 'picker-close';
+  close.textContent = 'CLOSE';
+  close.onclick = () => overlay.remove();
+  box.appendChild(close);
+  overlay.appendChild(box);
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) overlay.remove();
+  });
+  document.body.appendChild(overlay);
+}
 
-  // Coverage - each side picks its OWN song independently. Pick the same
-  // song on both sides to compare two teams head-to-head; pick different
-  // songs to see how (even the same) team's coverage shifts across tracks.
-  const coveragePanel = document.createElement('div');
-  coveragePanel.className = 'panel compare-mid-panel';
-  const coverageLabel = document.createElement('div');
-  coverageLabel.className = 'panel-label';
-  coverageLabel.textContent = 'Coverage Statistics';
-  coveragePanel.appendChild(coverageLabel);
+function renderCompareSide(side, resolved, onChange) {
+  const col = document.createElement('div');
+  col.className = 'cmp-side cmp-side-' + side;
+  const head = document.createElement('div');
+  head.className = 'cmp-side-head';
+  head.innerHTML = `<div class="cmp-side-tag">Team ${side.toUpperCase()}</div>`;
+  const name = document.createElement('div');
+  name.className = 'cmp-side-name';
+  name.textContent = resolved ? resolved.label : 'Not chosen';
+  head.appendChild(name);
+  const actions = document.createElement('div');
+  actions.className = 'cmp-side-actions';
+  const change = document.createElement('button');
+  change.type = 'button';
+  change.className = 'presets-btn';
+  change.textContent = resolved ? 'Change' : 'Choose team';
+  change.onclick = () => openCompareSidePicker(side, onChange);
+  actions.appendChild(change);
+  if (resolved?.isBuilder) {
+    const edit = document.createElement('a');
+    edit.className = 'presets-btn cmp-edit-link';
+    edit.href = '#builder/unit';
+    edit.textContent = 'Edit in Builder';
+    actions.appendChild(edit);
+  }
+  head.appendChild(actions);
+  col.appendChild(head);
 
-  const songRow = document.createElement('div');
-  songRow.className = 'compare-row compare-song-row';
-  const songBtnA = document.createElement('button');
-  songBtnA.type = 'button';
-  songBtnA.className = 'board-btn compare-song-btn-a';
-  songBtnA.textContent = songA ? `${songA.title} (change)` : 'Choose a song';
-  songBtnA.onclick = onChangeSongA;
-  const songLabelEl = document.createElement('span');
-  songLabelEl.className = 'compare-row-label';
-  songLabelEl.textContent = 'Song';
-  const songBtnB = document.createElement('button');
-  songBtnB.type = 'button';
-  songBtnB.className = 'board-btn compare-song-btn-b';
-  songBtnB.textContent = songB ? `${songB.title} (change)` : 'Choose a song';
-  songBtnB.onclick = onChangeSongB;
-  songRow.appendChild(songBtnA);
-  songRow.appendChild(songLabelEl);
-  songRow.appendChild(songBtnB);
-  coveragePanel.appendChild(songRow);
-
-  const covA = songA ? computeCompareCoverage(computed1, songA) : null;
-  const covB = songB ? computeCompareCoverage(computed2, songB) : null;
-
-  if (!covA && !covB) {
+  if (!resolved) return col;
+  if (!resolved.computed) {
     const warn = document.createElement('div');
     warn.className = 'empty-state';
-    warn.textContent = 'Choose a song for each side above to simulate coverage.';
-    coveragePanel.appendChild(warn);
-  } else {
-    const pct = (n, d) => `${n} (${((n / d) * 100).toFixed(0)}%)`;
-    coveragePanel.appendChild(
-      compareRow(
-        'Secs with no bonus (>20s in)',
-        covA ? pct(covA.noBonusSeconds, covA.duration) : '\u2014',
-        covB ? pct(covB.noBonusSeconds, covB.duration) : '\u2014',
-        false
-      )
-    );
-    coveragePanel.appendChild(
-      compareRow(
-        'Special skill secs w/ no bonus',
-        covA ? pct(covA.noBonusDuringSpecial, covA.duration) : '\u2014',
-        covB ? pct(covB.noBonusDuringSpecial, covB.duration) : '\u2014',
-        false
-      )
-    );
-    coveragePanel.appendChild(
-      compareRow('Peak score bonus', covA ? covA.peakBonus.toFixed(0) + '%' : '\u2014', covB ? covB.peakBonus.toFixed(0) + '%' : '\u2014', true)
-    );
-    coveragePanel.appendChild(
-      compareRow('Average score bonus', covA ? covA.avgBonus.toFixed(0) + '%' : '\u2014', covB ? covB.avgBonus.toFixed(0) + '%' : '\u2014', true)
-    );
-
-    const memberHeader = document.createElement('div');
-    memberHeader.className = 'compare-member-stats-header';
-    memberHeader.textContent = 'Per-Member';
-    coveragePanel.appendChild(memberHeader);
-
-    const maxLen = Math.max(covA?.perMember.length || 0, covB?.perMember.length || 0);
-    for (let i = 0; i < maxLen; i++) {
-      const ma = covA?.perMember[i];
-      const mb = covB?.perMember[i];
-      const group = document.createElement('div');
-      group.className = 'compare-member-stat-group';
-
-      const groupHeader = document.createElement('div');
-      groupHeader.className = 'compare-performer-header';
-      const nameA = ma?.name ?? '\u2014';
-      const nameB = mb?.name ?? '\u2014';
-      const sameCharacter = ma && mb && nameA === nameB;
-      groupHeader.innerHTML = sameCharacter
-        ? `<span class="compare-performer-slot">Performer ${i + 1}</span><span class="compare-performer-names">${nameA}</span>`
-        : `<span class="compare-performer-slot">Performer ${i + 1}</span><span class="compare-performer-names">${nameA} <span class="compare-performer-vs">vs</span> ${nameB}</span>`;
-      group.appendChild(groupHeader);
-
-      group.appendChild(compareRow('Coverage', ma ? ma.coveragePercent.toFixed(0) + '%' : '\u2014', mb ? mb.coveragePercent.toFixed(0) + '%' : '\u2014', true));
-      group.appendChild(compareRow('Suppressed', ma ? ma.suppressedPercent.toFixed(0) + '%' : '\u2014', mb ? mb.suppressedPercent.toFixed(0) + '%' : '\u2014', false));
-      group.appendChild(compareRow('Expected', ma ? ma.expectedValue.toFixed(1) + '%' : '\u2014', mb ? mb.expectedValue.toFixed(1) + '%' : '\u2014', true));
-      coveragePanel.appendChild(group);
-    }
+    warn.textContent = resolved.isBuilder ? 'The Builder team needs a leader and 5 members.' : 'This preset is missing its leader or a member.';
+    col.appendChild(warn);
+    return col;
   }
-  middle.appendChild(coveragePanel);
-
-  return middle;
+  const c = resolved.computed;
+  const team = resolved.team;
+  const rowFor = (card, slot, role) => {
+    const row = document.createElement('div');
+    row.className = 'cmp-member' + (role === 'Leader' ? ' is-leader' : '');
+    row.innerHTML = `<img src="images/cards/${card.cardId}.webp" alt="" loading="lazy"><div class="cmp-member-info"><div class="cmp-member-name">${escapeHtml(card.characterName)}</div><div class="cmp-member-sub">${escapeHtml(role)} · Lv ${slot.level} · Bloom ${slot.bloom}</div></div>`;
+    return row;
+  };
+  col.appendChild(rowFor(c.leaderCard, team.leader, 'Leader'));
+  c.unit.forEach((u, i) => col.appendChild(rowFor(u.card, team.unit[i], u.card.cardSubtitle || 'Member')));
+  if (!resolved.isBuilder) {
+    const note = document.createElement('div');
+    note.className = 'cmp-side-note';
+    note.textContent = 'Yellow: Board Manager value for the song (presets don’t keep a song-specific figure).';
+    col.appendChild(note);
+  }
+  return col;
 }
 
-function openComparePage() {
+function openComparePage(initialTab = null) {
   const overlay = document.createElement('div');
-  overlay.className = 'compare-page-overlay';
+  overlay.className = 'compare-page-overlay cmp-page';
   document.body.appendChild(overlay);
   document.body.style.overflow = 'hidden';
+  let alive = true;
 
   const header = document.createElement('div');
   header.className = 'compare-page-header';
-  header.innerHTML = `<div class="board-editor-title">Compare Presets</div>`;
+  header.innerHTML =
+    '<div><div class="board-editor-title">Compare Teams</div><div class="board-editor-subtitle">Two teams on the same song and settings. Each side can be your Builder team or a saved preset.</div></div>';
   const closeBtn = document.createElement('button');
   closeBtn.type = 'button';
   closeBtn.className = 'compare-page-close';
-  closeBtn.textContent = '\u2715 Back to Builder';
+  closeBtn.textContent = '✕ Back to Builder';
   closeBtn.onclick = () => {
+    alive = false;
+    compareApi = null;
     overlay.remove();
     document.body.style.overflow = '';
   };
@@ -5130,251 +5130,587 @@ function openComparePage() {
   overlay.appendChild(header);
 
   const layout = document.createElement('div');
-  layout.className = 'compare-3col-layout';
+  layout.className = 'cmp-layout';
   overlay.appendChild(layout);
 
-  const secBySecSection = document.createElement('div');
-  secBySecSection.className = 'panel compare-secbysec-panel';
-  overlay.appendChild(secBySecSection);
+  if (compareSides.a?.kind === 'builder' && !builderTeamComplete()) compareSides.a = null;
+  let tab = COMPARE_TABS.includes(initialTab) ? initialTab : readCompareTab();
 
-  const chosen = { a: null, b: null };
-  const chosenSong = { a: null, b: null };
-  let activeTab = 'a';
-
-  function renderSecBySec(computedA, computedB) {
-    secBySecSection.innerHTML = '';
-    const label = document.createElement('div');
-    label.className = 'panel-label';
-    label.textContent = 'Bonus Coverage \u00b7 Second-by-Second';
-    secBySecSection.appendChild(label);
-
-    if (!chosen.a || !chosen.b) {
-      const msg = document.createElement('div');
-      msg.className = 'empty-state';
-      msg.textContent = 'Choose both presets to see second-by-second coverage.';
-      secBySecSection.appendChild(msg);
-      return;
+  const setTab = (t, updateHash = true) => {
+    tab = COMPARE_TABS.includes(t) ? t : 'unit';
+    try {
+      localStorage.setItem(COMPARE_TAB_KEY, tab);
+    } catch {
+      /* not remembered */
     }
+    if (updateHash) {
+      try {
+        history.replaceState(null, '', `#compare/${tab}`);
+      } catch {
+        /* ignore */
+      }
+    }
+    render();
+  };
+  compareApi = { setTab: (t) => setTab(t, false), overlay };
+
+  function render() {
+    if (!alive) return;
+    layout.innerHTML = '';
+    const A = resolveCompareSide(compareSides.a);
+    const B = resolveCompareSide(compareSides.b);
+    layout.appendChild(renderCompareSide('a', A, render));
+
+    const mid = document.createElement('div');
+    mid.className = 'cmp-middle';
+    layout.appendChild(mid);
+    layout.appendChild(renderCompareSide('b', B, render));
+
+    const tools = document.createElement('div');
+    tools.className = 'cmp-tools';
+    const swap = document.createElement('button');
+    swap.type = 'button';
+    swap.className = 'presets-btn';
+    swap.textContent = '⇄ Swap A and B';
+    swap.disabled = !compareSides.a && !compareSides.b;
+    swap.onclick = () => {
+      [compareSides.a, compareSides.b] = [compareSides.b, compareSides.a];
+      render();
+    };
+    tools.appendChild(swap);
+    mid.appendChild(tools);
 
     const tabs = document.createElement('div');
-    tabs.className = 'compare-tabs';
-    for (const side of ['a', 'b']) {
-      const tabBtn = document.createElement('button');
-      tabBtn.type = 'button';
-      tabBtn.className = 'compare-tab' + (activeTab === side ? ' compare-tab-active' : '');
-      tabBtn.textContent = chosen[side].name;
-      tabBtn.onclick = () => {
-        activeTab = side;
-        renderSecBySec(computedA, computedB);
-      };
-      tabs.appendChild(tabBtn);
+    tabs.className = 'builder-tabs cmp-tabs';
+    for (const t of COMPARE_TABS) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'builder-tab' + (t === tab ? ' is-active' : '');
+      b.textContent = COMPARE_TAB_LABELS[t];
+      b.onclick = () => setTab(t);
+      tabs.appendChild(b);
     }
-    secBySecSection.appendChild(tabs);
+    mid.appendChild(tabs);
 
-    const song = chosenSong[activeTab];
-    const computed = activeTab === 'a' ? computedA : computedB;
-    if (!song) {
-      const msg = document.createElement('div');
-      msg.className = 'empty-state';
-      msg.textContent = `Choose a song for ${chosen[activeTab].name} above (in Coverage Statistics) to see its second-by-second table.`;
-      secBySecSection.appendChild(msg);
+    mid.appendChild(renderCompareSongBar(A, B, tab, render));
+
+    const body = document.createElement('div');
+    body.className = 'cmp-body';
+    mid.appendChild(body);
+    if (!A?.computed || !B?.computed) {
+      body.innerHTML = `<div class="panel"><div class="empty-state">${
+        !A || !B ? 'Choose a team for both sides.' : 'Both teams need a leader and 5 members.'
+      }</div></div>`;
       return;
     }
-
-    const unitCards = computed.unit.map((u) => u.card);
-    const duration = song.playingSeconds || Math.max(...song.feverSeconds) + 15;
-    const timeline = simulateActiveTimeline({
-      activeResults: computed.result.actives,
-      specialResults: computed.result.specials,
-      unitCards,
-      scoreSupport: computed.scoreSupport,
-      feverSeconds: song.feverSeconds,
-      durationSeconds: duration,
-    });
-    timeline._specials = computed.result.specials;
-
-    renderDifficultyPicker(secBySecSection, () => renderSecBySec(computedA, computedB));
-    const noteDensityBySong = getNoteDensity(song.id, () => renderSecBySec(computedA, computedB));
-    const noteDensityForDiff =
-      noteDensityBySong === undefined ? undefined : noteDensityBySong === null ? null : noteDensityBySong[state.difficulty] ?? null;
-    const noteDensityEntries = noteDensityForDiff == null ? noteDensityForDiff : noteDensityForDiff.perSecond;
-
-    let scoreData = null;
-    if (Array.isArray(noteDensityEntries)) {
-      const difficultyLevel = song.difficultyLevels?.[state.difficulty];
-      const liveScoreCoefficientPermil = song.liveScoreCoefficientPermil;
-      if (difficultyLevel != null && liveScoreCoefficientPermil != null) {
-        const deckPower = computeOverallPowerTotal(computed.result, computed.pureBaseStats, computed.baseStats);
-        scoreData = computeScoreTimeline(
-          timeline,
-          noteDensityEntries,
-          deckPower,
-          liveScoreCoefficientPermil,
-          difficultyLevel,
-          noteDensityForDiff.totalChartWeight
-        );
-      }
-    }
-
-    secBySecSection.appendChild(buildCoverageTable(timeline, unitCards, song, undefined, noteDensityEntries, scoreData));
+    const ctx = { A, B, rerender: render, isAlive: () => alive && body.isConnected };
+    if (tab === 'unit') renderCompareUnit(body, ctx);
+    else if (tab === 'coverage') renderCompareCoverage(body, ctx);
+    else if (tab === 'events') renderCompareEvents(body, ctx);
+    else if (tab === 'challenge') renderCompareChallenge(body, ctx);
+    else renderCompareRanking(body, ctx);
   }
 
-  function openSongSubPicker(side, onPicked) {
-    const subOverlay = document.createElement('div');
-    subOverlay.className = 'picker-overlay';
-    const subBox = document.createElement('div');
-    subBox.className = 'picker-box';
-    const subHeader = document.createElement('div');
-    subHeader.className = 'picker-search';
-    const searchInput = document.createElement('input');
-    searchInput.placeholder = 'Search for a song\u2026';
-    subHeader.appendChild(searchInput);
-    subBox.appendChild(subHeader);
+  render();
+}
 
-    const list = document.createElement('div');
-    list.className = 'picker-list';
-    subBox.appendChild(list);
+function renderCompareSongBar(A, B, tab, rerender) {
+  const bar = document.createElement('div');
+  bar.className = 'song-bar';
+  if (!SONG_TABS.has(tab)) {
+    bar.classList.add('is-note');
+    bar.innerHTML = `<div class="song-bar-note">${
+      tab === 'challenge' ? 'Challenge Live picks its own songs for each Stage.' : 'Song Ranking scores every song the leader sings.'
+    } The song bar is used by Unit, Skill Coverage and Events.</div>`;
+    return bar;
+  }
+  const songGroup = document.createElement('div');
+  songGroup.className = 'song-bar-group song-bar-song';
+  songGroup.innerHTML = '<div class="song-bar-label">Song (shared with the Team Builder)</div>';
+  const slot = renderSongSlot(() => {
+    rerender();
+  });
+  songGroup.appendChild(slot);
+  bar.appendChild(songGroup);
 
-    function renderSongList(query) {
-      list.innerHTML = '';
-      const q = query.trim().toLowerCase();
-      const matches = DATA.songs.filter((s) => !q || s.title?.toLowerCase().includes(q)).slice(0, 60);
-      if (!matches.length) {
-        const empty = document.createElement('div');
-        empty.className = 'empty-state';
-        empty.textContent = 'No matches.';
-        list.appendChild(empty);
-        return;
-      }
-      for (const s of matches) {
-        const item = document.createElement('div');
-        item.className = 'picker-item';
-        item.innerHTML = `<div class="picker-item-name">${s.title}</div>`;
-        item.onclick = () => {
-          chosenSong[side] = s;
-          subOverlay.remove();
-          onPicked();
-        };
-        list.appendChild(item);
-      }
+  const diffGroup = document.createElement('div');
+  diffGroup.className = 'song-bar-group';
+  diffGroup.innerHTML = '<div class="song-bar-label">Difficulty</div>';
+  renderDifficultyPicker(diffGroup, () => {
+    recompute();
+    rerender();
+  });
+  bar.appendChild(diffGroup);
+
+  const song = state.songId ? DATA.songs.find((sg) => sg.id === state.songId) : null;
+  if (song) {
+    for (const [side, r] of [
+      ['A', A],
+      ['B', B],
+    ]) {
+      const leader = r?.computed?.leaderCard;
+      if (!leader) continue;
+      const sings = (song.characterIds || []).includes(leader.characterId);
+      const chip = document.createElement('div');
+      chip.className = 'song-bar-sings ' + (sings ? 'yes' : 'no');
+      chip.textContent = `${side}: ${sings ? '✓' : '✗'} ${leader.shortName} ${sings ? 'sings this' : 'doesn’t sing this'}`;
+      bar.appendChild(chip);
     }
-    searchInput.addEventListener('input', () => renderSongList(searchInput.value));
-    renderSongList('');
+  }
+  return bar;
+}
 
-    const subClose = document.createElement('div');
-    subClose.className = 'picker-close';
-    subClose.textContent = 'CLOSE';
-    subClose.onclick = () => subOverlay.remove();
-    subBox.appendChild(subClose);
-    subOverlay.appendChild(subBox);
-    subOverlay.addEventListener('click', (e) => {
-      if (e.target === subOverlay) subOverlay.remove();
-    });
-    document.body.appendChild(subOverlay);
-    searchInput.focus();
+function renderCompareUnit(body, { A, B }) {
+  const panel = document.createElement('div');
+  panel.className = 'panel';
+  body.appendChild(panel);
+  const usA = computeUnitScoreBreakdown(A.computed, { quiet: true });
+  const usB = computeUnitScoreBreakdown(B.computed, { quiet: true });
+  const pA = computeComparePower(A.team, A.computed);
+  const pB = computeComparePower(B.team, B.computed);
+  const pctF = (v) => (v == null ? '—' : `${(v / 10).toFixed(1)}%`);
+  panel.appendChild(
+    compareTable(
+      [
+        { label: 'Unit Score', a: usA.unitScore, b: usB.unitScore, strong: true },
+        { section: 'Overall Power' },
+        { label: 'Overall Power', a: pA.total, b: pB.total, strong: true },
+        { label: 'Member Parameter', a: pA.memberParameter, b: pB.memberParameter, sub: true },
+        { label: 'Outfit Skill', a: pA.outfitSkill, b: pB.outfitSkill, sub: true },
+        { label: 'Passive Skill', a: pA.passiveSkill, b: pB.passiveSkill, sub: true },
+        { label: 'Holomem Board Bonus', a: pA.holomemBoardBonus, b: pB.holomemBoardBonus, sub: true },
+        { label: 'Memory Bonus', a: pA.memoryBonus, b: pB.memoryBonus, sub: true },
+        { label: 'Member Power-Up Bonus', a: pA.powerUpBonus, b: pB.powerUpBonus, sub: true },
+        { section: 'Score Bonus' },
+        { label: 'Score Bonus', a: usA.scoreBonusPermil, b: usB.scoreBonusPermil, fmt: pctF, strong: true, noPct: true },
+        { label: 'Active Skill', a: usA.lines.active, b: usB.lines.active, fmt: pctF, sub: true, noPct: true },
+        { label: 'Outfit Skill', a: usA.lines.outfit, b: usB.lines.outfit, fmt: pctF, sub: true, noPct: true },
+        { label: 'Passive Skill', a: usA.lines.passive, b: usB.lines.passive, fmt: pctF, sub: true, noPct: true },
+        { label: 'Holomem Board Bonus', a: usA.lines.board, b: usB.lines.board, fmt: pctF, sub: true, noPct: true },
+        { label: 'Special Skill', a: usA.lines.special, b: usB.lines.special, fmt: pctF, sub: true, noPct: true },
+      ],
+      { aLabel: A.label, bLabel: B.label }
+    )
+  );
+  panel.appendChild(
+    makeHowNote(
+      'Same formulas as the Team Builder’s Unit tab. Score Bonus lines are percentage points, so their difference is shown in points. Unit Score and Holomem Board Bonus depend on the song bar’s song (singer-only Red nodes, Yellow). The Builder team uses its own Green/Yellow settings; a preset uses its saved Green setting and the Board Manager’s Yellow for the song.'
+    )
+  );
+}
+
+function renderCompareCoverage(body, { A, B, rerender }) {
+  const panel = document.createElement('div');
+  panel.className = 'panel';
+  body.appendChild(panel);
+  const song = state.songId ? DATA.songs.find((sg) => sg.id === state.songId) : null;
+  if (!song) {
+    panel.innerHTML = '<div class="empty-state">Choose a song in the song bar above.</div>';
+    return;
+  }
+  const covA = computeCompareCoverage(A.computed, song);
+  const covB = computeCompareCoverage(B.computed, song);
+  const ssA = computeSongScore(A.computed, rerender);
+  const ssB = computeSongScore(B.computed, rerender);
+  const secF = (dur) => (v) => (v == null ? '—' : `${v} (${((v / dur) * 100).toFixed(0)}%)`);
+  const pctF = (v) => (v == null ? '—' : `${v.toFixed(0)}%`);
+  const rows = [
+    { label: 'Max total score', a: ssA?.scoreData?.grandTotal ?? null, b: ssB?.scoreData?.grandTotal ?? null, strong: true },
+  ];
+  const winA = ssA?.scoreData ? specialWindowScores(ssA, A.computed) : null;
+  const winB = ssB?.scoreData ? specialWindowScores(ssB, B.computed) : null;
+  for (let i = 0; i < 5; i++) {
+    if (winA?.[i] == null && winB?.[i] == null) continue;
+    rows.push({ label: `Special skill ${i + 1} window score`, a: winA?.[i] ?? null, b: winB?.[i] ?? null, sub: true });
+  }
+  rows.push(
+    { section: 'Coverage' },
+    { label: 'Secs with no bonus (>20s in)', a: covA.noBonusSeconds, b: covB.noBonusSeconds, fmt: secF(covA.duration), higherIsBetter: false, noPct: true },
+    { label: 'Special skill secs w/ no bonus', a: covA.noBonusDuringSpecial, b: covB.noBonusDuringSpecial, fmt: secF(covA.duration), higherIsBetter: false, noPct: true },
+    { label: 'Peak score bonus', a: covA.peakBonus, b: covB.peakBonus, fmt: pctF, noPct: true },
+    { label: 'Average score bonus', a: covA.avgBonus, b: covB.avgBonus, fmt: pctF, noPct: true }
+  );
+  for (let i = 0; i < 5; i++) {
+    const ma = covA.perMember[i];
+    const mb = covB.perMember[i];
+    rows.push({ section: `Position ${i + 1}: ${ma.name}${ma.name === mb.name ? '' : ` vs ${mb.name}`}` });
+    rows.push({ label: 'Coverage', a: ma.coveragePercent, b: mb.coveragePercent, fmt: pctF, sub: true, noPct: true });
+    rows.push({ label: 'Suppressed', a: ma.suppressedPercent, b: mb.suppressedPercent, fmt: pctF, sub: true, higherIsBetter: null, noPct: true });
+    rows.push({ label: 'Expected bonus × chance', a: ma.expectedValue, b: mb.expectedValue, fmt: (v) => (v == null ? '—' : `${v.toFixed(1)}%`), sub: true, noPct: true });
+  }
+  panel.appendChild(compareTable(rows, { aLabel: A.label, bLabel: B.label }));
+  if (!ssA?.scoreData || !ssB?.scoreData) {
+    const note = document.createElement('div');
+    note.className = 'estimate-note';
+    note.textContent =
+      ssA?.noteDensityEntries === undefined || ssB?.noteDensityEntries === undefined ? 'Loading the chart…' : 'No chart data for this song and difficulty.';
+    panel.appendChild(note);
   }
 
-  function openPresetSubPicker(onChoose) {
-    const subOverlay = document.createElement('div');
-    subOverlay.className = 'picker-overlay';
-    const subBox = document.createElement('div');
-    subBox.className = 'picker-box';
-    const subHeader = document.createElement('div');
-    subHeader.className = 'picker-search';
-    subHeader.innerHTML = `<div class="board-editor-title">Choose a Preset</div>`;
-    subBox.appendChild(subHeader);
+  // Second-by-second table, one team at a time.
+  const secPanel = document.createElement('div');
+  secPanel.className = 'panel';
+  body.appendChild(secPanel);
+  const label = document.createElement('div');
+  label.className = 'panel-label';
+  label.textContent = 'Bonus Coverage · Second-by-Second';
+  secPanel.appendChild(label);
+  const pick = document.createElement('div');
+  pick.className = 'difficulty-picker';
+  const holder = document.createElement('div');
+  const show = (which) => {
+    for (const b of pick.children) b.classList.toggle('active', b.dataset.side === which);
+    const ss = which === 'a' ? ssA : ssB;
+    holder.innerHTML = '';
+    holder.appendChild(buildCoverageTable(ss.timeline, ss.unitCards, song, undefined, ss.noteDensityEntries, ss.scoreData));
+    compareSecSide = which;
+  };
+  for (const [which, r] of [
+    ['a', A],
+    ['b', B],
+  ]) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'difficulty-btn';
+    b.dataset.side = which;
+    b.textContent = `Team ${which.toUpperCase()}: ${r.label}`;
+    b.onclick = () => show(which);
+    pick.appendChild(b);
+  }
+  secPanel.appendChild(pick);
+  secPanel.appendChild(holder);
+  show(compareSecSide);
+}
+let compareSecSide = 'a';
 
-    const list = document.createElement('div');
-    list.className = 'picker-list';
-    const presets = loadPresetsFromStorage();
-    if (!presets.length) {
-      const empty = document.createElement('div');
-      empty.className = 'empty-state';
-      empty.textContent = 'No saved presets yet \u2014 save one from the Presets button first.';
-      list.appendChild(empty);
+/** Score in each special skill window, from a computeSongScore() result. */
+function specialWindowScores(ss, computed) {
+  return ss.song.feverSeconds
+    .map((start, i) => ({ start, end: start + (computed.result.specials?.[i]?.effectDurationSeconds || 0) }))
+    .map((w) => (w.end > w.start ? ss.scoreData.perSecond.filter((p) => p.t >= w.start && p.t < w.end).reduce((sum, p) => sum + p.score, 0) : null));
+}
+
+async function renderCompareEvents(body, { A, B, rerender, isAlive }) {
+  const panel = document.createElement('div');
+  panel.className = 'panel';
+  body.appendChild(panel);
+  const song = state.songId ? DATA.songs.find((sg) => sg.id === state.songId) : null;
+  if (!song) {
+    panel.innerHTML = '<div class="empty-state">Choose a song in the song bar above — the event points use its length and each team’s score on it.</div>';
+    return;
+  }
+  const ssA = computeSongScore(A.computed, rerender);
+  const ssB = computeSongScore(B.computed, rerender);
+  if (!ssA?.scoreData || !ssB?.scoreData) {
+    panel.innerHTML = `<div class="empty-state">${
+      ssA?.noteDensityEntries === undefined || ssB?.noteDensityEntries === undefined ? 'Loading the chart…' : 'No chart data for this song and difficulty.'
+    }</div>`;
+    return;
+  }
+  panel.innerHTML = '<div class="empty-state">Loading the event…</div>';
+  const ctxFor = (side, ss) => ({ unit: side.computed.unit, song, maxScore: ss.scoreData.grandTotal, autoScore: ss.scoreData.autoTotal ?? null });
+  const [ea, eb] = await Promise.all([eventPointsSummary(ctxFor(A, ssA)), eventPointsSummary(ctxFor(B, ssB))]);
+  if (!isAlive()) return;
+  panel.innerHTML = '';
+  if (!ea || !eb) {
+    panel.innerHTML = '<div class="empty-state">No event is running or announced right now.</div>';
+    return;
+  }
+  const head = document.createElement('div');
+  head.className = 'cmp-event-head';
+  const srcLabel = { auto: 'Auto score', max: 'Max score', custom: 'your own score' }[ea.source] || ea.source;
+  head.innerHTML = `<div class="cmp-event-name">${escapeHtml(ea.eventName)} <span class="cmp-dim">${escapeHtml(ea.typeLabel)}${ea.isUpcoming ? ' · upcoming' : ''}</span></div>
+    <div class="cmp-dim">${ea.multi ? 'Multi' : 'Solo'} · ${ea.boosts} Live Boost${ea.boosts > 1 ? 's' : ''} per live${ea.passport ? ' · HoloPassport' : ''}${ea.highlight ? ' · Highlight' : ''} · ${escapeHtml(srcLabel)}</div>`;
+  panel.appendChild(head);
+  const pctF = (v) => (v == null ? '—' : `+${v}%`);
+  const rows = [
+    { label: 'Event bonus', a: ea.earned, b: eb.earned, fmt: pctF, strong: true, noPct: true },
+    { label: `Own score (${srcLabel})`, a: ea.ownScore, b: eb.ownScore },
+    { section: ea.multi ? 'Event points per live, by room rank' : 'Event points per live' },
+  ];
+  ea.rows.forEach((r, i) => rows.push({ label: r.label, a: r.points, b: eb.rows[i]?.points ?? null, sub: true }));
+  if (ea.showBoosts) {
+    rows.push({ section: `By event end (${ea.boostsTotal} Live Boosts left)` });
+    ea.rows.forEach((r, i) => rows.push({ label: r.label, a: r.byEnd, b: eb.rows[i]?.byEnd ?? null, sub: true }));
+  }
+  panel.appendChild(compareTable(rows, { aLabel: A.label, bLabel: B.label }));
+  const note = document.createElement('div');
+  note.className = 'estimate-note';
+  note.innerHTML =
+    'Event, solo/multi, Live Boosts, HoloPassport, Highlight and the score source come from the Team Builder’s <a href="#builder/events">Events tab</a> — change them there.';
+  panel.appendChild(note);
+}
+
+async function renderCompareRanking(body, { A, B, isAlive }) {
+  const panel = document.createElement('div');
+  panel.className = 'panel';
+  body.appendChild(panel);
+  const la = A.computed.leaderCard;
+  const lb = B.computed.leaderCard;
+  if (la.characterId !== lb.characterId) {
+    panel.innerHTML = `<div class="empty-state cmp-disabled">Song Ranking compares teams with the same leader — the ranking only counts songs the leader sings. Team A is led by ${escapeHtml(
+      la.characterName
+    )}, Team B by ${escapeHtml(lb.characterName)}.</div>`;
+    return;
+  }
+  panel.innerHTML = `<div class="empty-state">Computing scores for every song ${escapeHtml(la.characterName)} sings on…</div>`;
+  const [ra, rb] = await Promise.all([computeSongRankings(A.team), computeSongRankings(B.team)]);
+  if (!isAlive()) return;
+  panel.innerHTML = '';
+  if (!ra.length) {
+    panel.innerHTML = `<div class="empty-state">${escapeHtml(la.characterName)} doesn't sing on any song with usable chart data yet.</div>`;
+    return;
+  }
+  const byKey = new Map(rb.map((r) => [`${r.song.id}|${r.difficulty}`, r.maxTotalScore]));
+  const merged = ra
+    .map((r) => ({ song: r.song, difficulty: r.difficulty, a: r.maxTotalScore, b: byKey.get(`${r.song.id}|${r.difficulty}`) ?? null }))
+    .sort((x, y) => Math.max(y.a, y.b ?? 0) - Math.max(x.a, x.b ?? 0));
+  const table = document.createElement('table');
+  table.className = 'cmp-table';
+  table.innerHTML = `<thead><tr><th>#</th><th>Song</th><th>Difficulty</th><th class="n">${escapeHtml(A.label)}</th><th class="n">${escapeHtml(B.label)}</th><th class="n">B vs A</th></tr></thead>`;
+  const tb = document.createElement('tbody');
+  merged.forEach((r, i) => {
+    const d = r.b == null ? null : r.b - r.a;
+    const tr = document.createElement('tr');
+    const diffClass = r.difficulty === 'expert' ? 'song-rank-diff-expert' : 'song-rank-diff-hard';
+    tr.innerHTML = `<td>${i + 1}</td><td>${escapeHtml(r.song.title)}</td><td><span class="${diffClass}">${r.difficulty[0].toUpperCase() + r.difficulty.slice(1)}</span></td>
+      <td class="n${d != null && d < 0 ? ' cmp-win' : ''}">${r.a.toLocaleString()}</td><td class="n${d != null && d > 0 ? ' cmp-win' : ''}">${r.b == null ? '—' : r.b.toLocaleString()}</td>
+      <td class="n ${d == null || d === 0 ? '' : d > 0 ? 'cmp-up' : 'cmp-down'}">${d == null ? '—' : d === 0 ? 'same' : `${d > 0 ? '+' : '−'}${Math.abs(d).toLocaleString()} (${d > 0 ? '+' : '−'}${Math.abs((d / r.a) * 100).toFixed(1)}%)`}</td>`;
+    tb.appendChild(tr);
+  });
+  table.appendChild(tb);
+  panel.appendChild(table);
+  const note = document.createElement('div');
+  note.className = 'estimate-note';
+  note.textContent = 'Max total score (every note Perfect+, every skill firing) on Expert and Hard, sorted by the better of the two teams.';
+  panel.appendChild(note);
+}
+
+// ---- Compare: Challenge Live ----------------------------------------------------------------
+let compareTowerPromise = null;
+function loadCompareTower() {
+  if (!compareTowerPromise) {
+    compareTowerPromise = fetch('data/live_tower.json').then((r) => {
+      if (!r.ok) throw new Error(`live_tower.json: HTTP ${r.status}`);
+      return r.json();
+    });
+    compareTowerPromise.catch(() => (compareTowerPromise = null));
+  }
+  return compareTowerPromise;
+}
+const compareChallengeCache = new Map(); // teamKey|yellow -> {evals: Map, scores: Map}
+function compareChallengeCacheFor(key) {
+  if (!compareChallengeCache.has(key)) {
+    if (compareChallengeCache.size > 6) compareChallengeCache.delete(compareChallengeCache.keys().next().value);
+    compareChallengeCache.set(key, { evals: new Map(), scores: new Map() });
+  }
+  return compareChallengeCache.get(key);
+}
+let compareChallengeOnlyDiff = true;
+
+async function renderCompareChallenge(body, { A, B, isAlive }) {
+  const panel = document.createElement('div');
+  panel.className = 'panel';
+  body.appendChild(panel);
+  panel.innerHTML = '<div class="empty-state">Loading Challenge Live…</div>';
+  let tower;
+  try {
+    tower = (await loadCompareTower()).towers[0];
+  } catch (err) {
+    panel.innerHTML = `<div class="empty-state">Couldn’t load Challenge Live data (${escapeHtml(err.message)}).</div>`;
+    return;
+  }
+  if (!isAlive()) return;
+  let settings;
+  try {
+    settings = normalizeChallengeSettings(JSON.parse(localStorage.getItem(CHALLENGE_STORAGE_KEY) || 'null'));
+  } catch {
+    settings = normalizeChallengeSettings(null);
+  }
+  const floors = tower.floors;
+  const sides = [A, B].map((side) => ({
+    side,
+    unitIds: side.computed.unit.map((u) => u.card.characterId),
+    cache: compareChallengeCacheFor(`${challengeTeamKey(side.team)}|${settings.yellow}`),
+  }));
+
+  panel.innerHTML = '';
+  const intro = document.createElement('div');
+  intro.className = 'estimate-note cmp-intro';
+  intro.innerHTML = `Same rules as the Team Builder’s <a href="#builder/challenge">Challenge Live tab</a> (Yellow: ${
+    settings.yellow === 'max' ? 'max 10%' : 'Board Manager'
+  }${settings.cleared ? ` · cleared up to Stage ${settings.cleared}` : ''}). Counts and the list cover Stages you haven’t cleared.`;
+  panel.appendChild(intro);
+  const status = document.createElement('div');
+  status.className = 'challenge-status cmp-status';
+  panel.appendChild(status);
+  const summary = document.createElement('div');
+  panel.appendChild(summary);
+  const filterRow = document.createElement('label');
+  filterRow.className = 'coverage-toggle cmp-filter';
+  const filterBox = document.createElement('input');
+  filterBox.type = 'checkbox';
+  filterBox.checked = compareChallengeOnlyDiff;
+  filterBox.onchange = () => {
+    compareChallengeOnlyDiff = filterBox.checked;
+    draw();
+  };
+  filterRow.append(filterBox, document.createTextNode(' Only Stages where the teams differ'));
+  panel.appendChild(filterRow);
+  const tableHost = document.createElement('div');
+  panel.appendChild(tableHost);
+
+  const allSongs = [];
+  for (const f of floors) for (const id of f.musicIds) if (!allSongs.includes(id)) allSongs.push(id);
+  const songById = (id) => DATA.songs.find((s) => s.id === id) || null;
+  const songTitle = (id) => songById(id)?.title || id;
+
+  const rating = (sd, f) => {
+    const bonus = floorBonusPermil(f, sd.unitIds);
+    let best = null;
+    for (const id of f.musicIds) {
+      const ev = sd.cache.evals.get(id);
+      if (!ev) continue;
+      const score = withBonus(ev.unitScore, bonus);
+      if (!best || score > best.score) best = { score, grade: gradeFor(score, f.thresholds) };
     }
-    presets.forEach((preset) => {
-      const row = document.createElement('div');
-      row.className = 'preset-row';
-      const info = document.createElement('div');
-      info.className = 'preset-row-info';
-      info.innerHTML = `<div class="preset-row-name">${escapeHtml(preset.name)}</div><div class="picker-item-sub">${presetSummaryLine(preset)}</div>`;
-      row.appendChild(info);
-      const pickBtn = document.createElement('button');
-      pickBtn.type = 'button';
-      pickBtn.className = 'board-btn';
-      pickBtn.textContent = 'Choose';
-      pickBtn.onclick = () => {
-        onChoose(preset);
-        subOverlay.remove();
+    return best;
+  };
+  const best = (sd, f) => {
+    const opts = [];
+    for (const id of f.musicIds) {
+      const scores = sd.cache.scores.get(id);
+      if (!scores) continue;
+      for (const d of CHALLENGE_DIFFICULTIES) if (scores[d]) opts.push({ songId: id, difficulty: d, level: scores[d].level, scores: scores[d] });
+    }
+    return bestOption(opts, floorBonusPermil(f, sd.unitIds), f.clearScore);
+  };
+  const fullyScored = (f) => f.musicIds.every((id) => sides.every((sd) => sd.cache.scores.has(id)));
+  const open = floors.filter((f) => f.number > settings.cleared);
+
+  let drawTimer = null;
+  const scheduleDraw = () => {
+    if (drawTimer) return;
+    drawTimer = setTimeout(() => {
+      drawTimer = null;
+      if (isAlive()) draw();
+    }, 300);
+  };
+
+  function draw() {
+    const scored = allSongs.filter((id) => sides.every((sd) => sd.cache.scores.has(id))).length;
+    status.textContent = scored < allSongs.length ? `Scoring songs ${scored}/${allSongs.length}…` : '';
+    // summary
+    const counts = sides.map(() => ({ auto: 0, fc: 0, lucky: 0, no: 0 }));
+    let done = 0;
+    for (const f of open) {
+      if (!fullyScored(f)) continue;
+      done++;
+      sides.forEach((sd, i) => {
+        const b = best(sd, f);
+        if (b) counts[i][b.verdict.key]++;
+      });
+    }
+    summary.innerHTML = '';
+    const rows = [
+      { label: 'Clears on Auto', a: counts[0].auto, b: counts[1].auto, strong: true, noPct: true },
+      { label: 'Clears with a full combo', a: counts[0].fc, b: counts[1].fc, higherIsBetter: null, noPct: true },
+      { label: 'Needs lucky skills', a: counts[0].lucky, b: counts[1].lucky, higherIsBetter: null, noPct: true },
+      { label: 'Out of reach', a: counts[0].no, b: counts[1].no, higherIsBetter: false, noPct: true },
+    ];
+    summary.appendChild(compareTable(rows, { aLabel: A.label, bLabel: B.label }));
+    const sumNote = document.createElement('div');
+    sumNote.className = 'cmp-dim cmp-count-note';
+    sumNote.textContent = `Unplayed Stages counted: ${done} of ${open.length}${done < open.length ? ' (the rest are still being scored)' : ''}.`;
+    summary.appendChild(sumNote);
+
+    // per-Stage list
+    const t = document.createElement('table');
+    t.className = 'cmp-table cmp-stage-table';
+    t.innerHTML = `<thead><tr><th>Stage</th><th class="n">Target</th><th>${escapeHtml(A.label)}</th><th>${escapeHtml(B.label)}</th></tr></thead>`;
+    const tb = document.createElement('tbody');
+    let shown = 0;
+    for (const f of open) {
+      const scoredAll = fullyScored(f);
+      const cells = sides.map((sd) => ({ r: rating(sd, f), b: scoredAll ? best(sd, f) : null, done: scoredAll }));
+      const differs =
+        cells[0].r?.grade !== cells[1].r?.grade ||
+        (cells[0].b && cells[1].b && (cells[0].b.verdict.key !== cells[1].b.verdict.key));
+      if (compareChallengeOnlyDiff && !differs) continue;
+      shown++;
+      const tr = document.createElement('tr');
+      const rank = (c) => (c.b ? CHALLENGE_VERDICTS[c.b.verdict.key].rank : 9);
+      const cell = (c, other) => {
+        const grade = c.r ? `<span class="challenge-grade cg-${c.r.grade === '-' ? 'none' : c.r.grade}">${c.r.grade === '-' ? 'below B' : c.r.grade}</span>` : '';
+        const verdict = c.b
+          ? `<span class="challenge-verdict cv-${c.b.verdict.key}">${CHALLENGE_VERDICTS[c.b.verdict.key].label}</span> <span class="cmp-dim">${escapeHtml(songTitle(c.b.songId))} ${c.b.difficulty[0].toUpperCase() + c.b.difficulty.slice(1)}</span>`
+          : `<span class="cmp-dim">${c.done ? 'no chart data' : 'scoring\u2026'}</span>`;
+        const better = c.b && other.b && rank(c) < rank(other);
+        return `<td class="${better ? 'cmp-win-cell' : ''}">${grade} ${verdict}</td>`;
       };
-      row.appendChild(pickBtn);
-      list.appendChild(row);
-    });
-    subBox.appendChild(list);
-    const subClose = document.createElement('div');
-    subClose.className = 'picker-close';
-    subClose.textContent = 'CLOSE';
-    subClose.onclick = () => subOverlay.remove();
-    subBox.appendChild(subClose);
-    subOverlay.appendChild(subBox);
-    subOverlay.addEventListener('click', (e) => {
-      if (e.target === subOverlay) subOverlay.remove();
-    });
-    document.body.appendChild(subOverlay);
-  }
-
-  function renderLayout() {
-    layout.innerHTML = '';
-
-    const computedA = chosen.a ? computeFullResult(presetToTeamState(chosen.a), chosenSong.a) : null;
-    const computedB = chosen.b ? computeFullResult(presetToTeamState(chosen.b), chosenSong.b) : null;
-
-    layout.appendChild(
-      renderCompareTeamColumn('a', chosen.a, computedA, () =>
-        openPresetSubPicker((p) => {
-          chosen.a = p;
-          renderLayout();
-        })
-      )
-    );
-
-    if (chosen.a && chosen.b && computedA && computedB) {
-      layout.appendChild(
-        renderCompareMiddle(
-          chosen.a,
-          computedA,
-          chosen.b,
-          computedB,
-          chosenSong.a,
-          chosenSong.b,
-          () => openSongSubPicker('a', renderLayout),
-          () => openSongSubPicker('b', renderLayout)
-        )
-      );
-    } else {
-      const placeholder = document.createElement('div');
-      placeholder.className = 'compare-middle-col';
-      const msg = document.createElement('div');
-      msg.className = 'empty-state';
-      msg.textContent = 'Choose both presets to see the comparison.';
-      placeholder.appendChild(msg);
-      layout.appendChild(placeholder);
+      tr.innerHTML = `<td>${f.number}${f.mandatory ? ' <span class="challenge-mandatory">Can’t skip</span>' : ''}</td><td class="n">${f.clearScore.toLocaleString()}</td>${cell(cells[0], cells[1])}${cell(cells[1], cells[0])}`;
+      tb.appendChild(tr);
     }
-
-    layout.appendChild(
-      renderCompareTeamColumn('b', chosen.b, computedB, () =>
-        openPresetSubPicker((p) => {
-          chosen.b = p;
-          renderLayout();
-        })
-      )
-    );
-
-    renderSecBySec(computedA, computedB);
+    if (!shown) {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td colspan="4" class="cmp-dim">${compareChallengeOnlyDiff ? 'No differences so far between the two teams.' : 'No unplayed Stages.'}</td>`;
+      tb.appendChild(tr);
+    }
+    t.appendChild(tb);
+    tableHost.innerHTML = '';
+    tableHost.appendChild(t);
   }
 
-  renderLayout();
+  // Background work: ratings (no fetch) for both teams, then chart scores, nearest Stages first.
+  const order = [];
+  for (const f of [...open, ...floors.filter((f) => f.number <= settings.cleared)]) for (const id of f.musicIds) if (!order.includes(id)) order.push(id);
+  const idle = (fn) =>
+    typeof requestIdleCallback === 'function' ? requestIdleCallback(fn, { timeout: 200 }) : setTimeout(() => fn({ timeRemaining: () => 12 }), 0);
+  const toEval = [];
+  for (const sd of sides) for (const id of order) if (!sd.cache.evals.has(id)) toEval.push([sd, id]);
+  draw();
+  await new Promise((resolve) => {
+    const slice = (deadline) => {
+      if (!isAlive()) return resolve();
+      while (toEval.length && deadline.timeRemaining() > 2) {
+        const [sd, id] = toEval.shift();
+        const song = songById(id);
+        sd.cache.evals.set(id, song ? evaluateChallengeSong(song, settings.yellow, sd.side.team) : null);
+      }
+      scheduleDraw();
+      if (toEval.length) idle(slice);
+      else resolve();
+    };
+    idle(slice);
+  });
+  const queue = order.filter((id) => sides.some((sd) => !sd.cache.scores.has(id)));
+  let running = 0;
+  await new Promise((resolve) => {
+    const pump = () => {
+      if (!isAlive()) return resolve();
+      while (running < 4 && queue.length) {
+        const id = queue.shift();
+        running++;
+        (id in NOTE_DENSITY_CACHE ? Promise.resolve() : ensureNoteDensityLoaded([{ id }]))
+          .catch(() => null)
+          .then(() => {
+            running--;
+            if (!isAlive()) return resolve();
+            const density = NOTE_DENSITY_CACHE[id];
+            for (const sd of sides) {
+              if (sd.cache.scores.has(id)) continue;
+              const ev = sd.cache.evals.get(id);
+              sd.cache.scores.set(id, ev && density ? scoreChallengeSong(ev, density) : {});
+            }
+            scheduleDraw();
+            pump();
+          });
+      }
+      if (!running && !queue.length) resolve();
+    };
+    pump();
+  });
+  if (isAlive()) draw();
 }
 
 const COST_CALC_RARITIES = [
