@@ -19,6 +19,8 @@ import {
   liveBoostsUntilEnd,
   pointsFromBoosts,
   extraBoostsForTarget,
+  exchangeTemplateFor,
+  exchangeBadges,
   LIVE_BOOST_RECOVERY_MINUTES,
   LIVE_BOOST_HELD_MAX,
 } from './eventCalc.js';
@@ -26,16 +28,22 @@ import {
 const STORAGE_KEY = 'hoshidori_event_v1';
 // held / heldAt / nextIn: Live Boosts the player had at heldAt (ms) and the in-game timer to the
 // next one then (minutes) - account-wide. soFar / target: event points already earned / aimed for, per event id.
-const DEFAULTS = { multi: true, boosts: 1, passport: false, highlight: false, source: 'auto', customScore: '', holomemId: null, eventId: null, held: '', heldAt: null, nextIn: '', soFar: {}, target: {} };
+// exchangeSkip: exchange groups the player doesn't want, per event id; exchangeOpen: planner expanded.
+const DEFAULTS = { multi: true, boosts: 1, passport: false, highlight: false, source: 'auto', customScore: '', holomemId: null, eventId: null, held: '', heldAt: null, nextIn: '', soFar: {}, target: {}, exchangeSkip: {}, exchangeOpen: false };
 
 let eventsPromise = null;
 let eventsData = null;
+let exchangeData = null; // data/event_exchange.json - optional, the planner hides without it
+const fetchJson = (url) =>
+  fetch(url)
+    .then((r) => (r.ok ? r.json() : null))
+    .catch(() => null);
 function loadEvents() {
   if (!eventsPromise) {
-    eventsPromise = fetch('data/events.json')
-      .then((r) => (r.ok ? r.json() : null))
-      .catch(() => null)
-      .then((d) => (eventsData = d || { events: [] }));
+    eventsPromise = Promise.all([fetchJson('data/events.json'), fetchJson('data/event_exchange.json')]).then(([d, x]) => {
+      exchangeData = x || { templates: [] };
+      return (eventsData = d || { events: [] });
+    });
   }
   return eventsPromise;
 }
@@ -265,6 +273,41 @@ export function renderEventPanel(container, ctx) {
   const upcomingNote = isUpcoming
     ? `<div class="ev-field-note">Upcoming event (starts ${esc(event.start)}) — test your team for it ahead of time.</div>`
     : '';
+  // --- exchange planner: badges to buy out the chosen groups -> event-point target ---
+  const exTemplate = exchangeTemplateFor(exchangeData, event.id);
+  const exSkip = s.exchangeSkip?.[event.id] || [];
+  const ex = exTemplate ? exchangeBadges(exTemplate, exSkip) : null;
+  let exchangeHtml = '';
+  if (ex) {
+    const groupItems = (g) =>
+      exTemplate.items
+        .filter((it) => it.group === g && it.limit != null)
+        .map((it) => `${esc(it.name)} ×${fmt(it.qty)} for ${fmt(it.cost)} (${fmt(it.limit)}×)`)
+        .join(' · ');
+    const rowsEx = [...ex.byGroup]
+      .map(
+        ([g, b]) =>
+          `<tr><td><label class="ev-ex-pick"><input type="checkbox" class="ev-ex-group" data-group="${esc(g)}"${exSkip.includes(g) ? '' : ' checked'}> ${esc(g)}</label><div class="ev-ex-items">${groupItems(g)}</div></td><td class="n">${fmt(b)}</td></tr>`
+      )
+      .join('');
+    const exTarget = ex.badges * 10;
+    const earned = Math.ceil(soFar / 10);
+    const sinks = exTemplate.items.filter((it) => it.limit == null).map((it) => `${esc(it.name.replace(/ \(tier \d\)/, ''))} ×${fmt(it.qty)} for ${fmt(it.cost)}`);
+    const unverified = exTemplate.verifiedOn && exTemplate.verifiedOn !== event.id;
+    exchangeHtml = `<details class="ev-exchange"${s.exchangeOpen ? ' open' : ''}>
+      <summary>Exchange planner · <b>${fmt(ex.badges)}</b> Event Badges for what's ticked <span class="ev-dim">≈ ${fmt(exTarget)} event points</span></summary>
+      <div class="scroll"><table class="ev-table ev-ex-table"><tr><th>Buy out</th><th class="n">Badges</th></tr>${rowsEx}
+        <tr class="ev-ex-total"><td>Total</td><td class="n">${fmt(ex.badges)}</td></tr></table></div>
+      <div class="ev-ex-foot">
+        ${soFar ? `<span>Earned so far ≈ ${fmt(earned)} badges · ${earned >= ex.badges ? 'enough for everything ticked' : `${fmt(ex.badges - earned)} more to go (≈ ${fmt((ex.badges - earned) * 10)} event points)`}</span>` : ''}
+        <button type="button" class="mini-btn ev-ex-settarget"${target === exTarget ? ' disabled' : ''}>${target === exTarget ? 'Target set' : `Set target to ${fmt(exTarget)}`}</button>
+      </div>
+      <div class="estimate-note">Each live gives Event Badges = event points ÷ 10 (rounded up), so badges × 10 event points is always enough. Tiers unlock in order: tier 2 opens once tier 1 is sold out. Leftover badges can go on the unlimited items (${sinks.join(', ')}).${
+        unverified ? ' Costs were read from Joyful Twinkle Night’s shop; this event has the same items and limits in the game data.' : ''
+      }</div>
+    </details>`;
+  }
+
   const eventHeader = `${eventSelect}<div class="ev-event"><span class="ev-event-name">${esc(event.name)}</span><span class="ev-event-meta">${esc(typeLabel)}${dates}${event.banner ? ` · banner: ${esc(event.banner)}` : ''}</span></div>
        ${clockHtml}
        ${upcomingNote}
@@ -309,6 +352,7 @@ export function renderEventPanel(container, ctx) {
     </div>
     ${highlightWarn}
     ${boostsHtml}
+    ${exchangeHtml}
     <div class="scroll"><table class="ev-table">
       <tr><th>${s.multi ? 'Room rank' : 'Rank'}</th><th class="n">${s.multi ? 'Room score from' : 'Your score'}</th><th class="n">Event Pts</th><th class="n">Badges</th><th class="n">Pts per boost</th>${showBoosts ? `<th class="n" title="Points so far + every remaining Live Boost spent at ${boosts} per live">By event end</th>` : ''}${
         showTarget
@@ -336,6 +380,19 @@ export function renderEventPanel(container, ctx) {
   if (nextEl) nextEl.onchange = () => rerender({ nextIn: digits(nextEl) === '' ? '' : String(Math.min(LIVE_BOOST_RECOVERY_MINUTES, Number(digits(nextEl)))), heldAt: Date.now() });
   const soFarEl = container.querySelector('.ev-sofar');
   if (soFarEl) soFarEl.onchange = () => rerender({ soFar: { ...(s.soFar || {}), [event.id]: Number(digits(soFarEl)) || 0 } });
+  container.querySelector('.ev-exchange')?.addEventListener('toggle', (e) => {
+    if (e.target.open !== !!s.exchangeOpen) saveSettings({ ...readSettings(), exchangeOpen: e.target.open });
+  });
+  container.querySelectorAll('.ev-ex-group').forEach((cb) => {
+    cb.onchange = () => {
+      const skip = new Set(s.exchangeSkip?.[event.id] || []);
+      if (cb.checked) skip.delete(cb.dataset.group);
+      else skip.add(cb.dataset.group);
+      rerender({ exchangeSkip: { ...(s.exchangeSkip || {}), [event.id]: [...skip] }, exchangeOpen: true });
+    };
+  });
+  const setTargetBtn = container.querySelector('.ev-ex-settarget');
+  if (setTargetBtn && ex) setTargetBtn.onclick = () => rerender({ target: { ...(s.target || {}), [event.id]: ex.badges * 10 }, exchangeOpen: true });
   const targetEl = container.querySelector('.ev-target');
   if (targetEl) targetEl.onchange = () => rerender({ target: { ...(s.target || {}), [event.id]: Number(digits(targetEl)) || 0 } });
   if (bs && !ended) startTicker();

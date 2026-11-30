@@ -230,3 +230,29 @@ export function extraBoostsForTarget(target, pointsSoFar, availableBoosts, boost
   }
   return hi - have;
 }
+
+// ---------------------------------------------------------------------------
+// Event exchange (2026-11-30). data/event_exchange.json: items, tiers and purchase limits from
+// the game data; costs / quantities from in-game screenshots (not in the data). Paid in Event
+// Badges - each live gives ceil(event points / 10), so badges × 10 event points is always
+// enough (the per-live rounding up only ever adds badges).
+
+/** The exchange template that lists `eventId`, or null. */
+export function exchangeTemplateFor(exchangeData, eventId) {
+  return exchangeData?.templates?.find((t) => t.events?.includes(eventId)) || null;
+}
+
+/** Badges to buy out every limited item in the groups not in `skipGroups`. Unlimited items
+ *  (limit null) are leftover sinks and never counted. Returns {badges, byGroup: Map}. */
+export function exchangeBadges(template, skipGroups = []) {
+  const skip = new Set(skipGroups);
+  const byGroup = new Map();
+  let badges = 0;
+  for (const it of template?.items || []) {
+    if (it.limit == null) continue;
+    const cost = it.cost * it.limit;
+    byGroup.set(it.group, (byGroup.get(it.group) || 0) + cost);
+    if (!skip.has(it.group)) badges += cost;
+  }
+  return { badges, byGroup };
+}

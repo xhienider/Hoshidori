@@ -2,6 +2,14 @@
  "version": 1,
  "entries": [
   {
+   "id": "2026-11-30-exchange",
+   "date": "2026-11-30",
+   "title": "Event exchange planner",
+   "items": [
+    "Events tab: an <b>Exchange planner</b> lists every item in the Point Rally event exchange with its cost in Event Badges. Untick what you don't need to see how many badges the rest takes, then press <b>Set target</b> to turn it into your event-point target."
+   ]
+  },
+  {
    "id": "2026-11-29-layout",
    "date": "2026-11-29",
    "title": "A new layout for Hoshidori",
