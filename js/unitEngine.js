@@ -2261,9 +2261,22 @@ function strippedTypeCode(code) {
 }
 
 /**
+ * Chart score multiplier K (game client 1.3.0, added 2026-12-01; community finding confirmed against
+ * the "main 14" data): K = MusicDifficultyChart.scoreCoefficientPermyriadMultiply / 10000 as a
+ * float32, multiplied into each note's score right after (1 + Yellow), before the note's ceil:
+ *   ceil(OP × 2.3 × MC / weights × w × (1 + combo) × (1 + skill) × (1 + Yellow) × K)
+ * Same K on all four difficulties of a song so far; 10000 (K = 1, no change) on every other chart.
+ */
+export function chartScoreMultiplier(scoreCoefficientPermyriad = 10000) {
+  const p = Number(scoreCoefficientPermyriad);
+  return Number.isFinite(p) && p > 0 && p !== 10000 ? Math.fround(p / 10000) : 1;
+}
+
+/**
  * Theoretical-maximum (every note PERFECT_PLUS) per-second score:
  *   NoteScore = ceil(deckPower * 2.3 * musicCoefficient / totalChartWeight
- *                     * judgementCoefficient[type] * (1+comboBonus) * (1+skillBonus) * (1+skillTreeBonus))
+ *                     * judgementCoefficient[type] * (1+comboBonus) * (1+skillBonus) * (1+skillTreeBonus) * K)
+ *   K = the chart's own multiplier (chartScoreMultiplier; 1 on almost every chart)
  *   musicCoefficient = 1 + (liveScoreCoefficientPermil/1000) * (difficultyLevel - 5)
  * skillBonus is read straight from the coverage timeline's maxBonus (already
  * "strongest active skill wins", already includes score support multiplicatively).
@@ -2287,10 +2300,25 @@ function strippedTypeCode(code) {
  * @param {number} totalChartWeight - from note_density/{musicId}.json's totalChartWeight field, for the chosen difficulty
  * @param {number} [skillTreeBonus] - Yellow (Content-area) bonus as a fraction (0.1 = 10%); defaults to the
  *        assumed-maxed SKILL_TREE_BONUS. Only the Challenge Live page passes a real per-song value.
+ * @param {number} [scoreCoefficientPermyriad] - the chart's own score multiplier (game client 1.3.0;
+ *        MusicDifficultyChart.scoreCoefficientPermyriadMultiply, music.json
+ *        `scoreCoefficientPermyriad[difficulty]`, default 10000 = ×1). Applied LAST in each note's
+ *        chain, right after (1 + Yellow) and before the ceil, as the client does (see
+ *        chartScoreMultiplier). Only 5 charts differ in "main 14" (the Christmas songs).
  * @returns {{perSecond:{t:number,score:number}[], totalChartWeight:number, musicCoefficient:number, grandTotal:number}}
  */
-export function computeScoreTimeline(timeline, noteDensityEntries, deckPower, liveScoreCoefficientPermil, difficultyLevel, totalChartWeight, skillTreeBonus = SKILL_TREE_BONUS) {
+export function computeScoreTimeline(
+  timeline,
+  noteDensityEntries,
+  deckPower,
+  liveScoreCoefficientPermil,
+  difficultyLevel,
+  totalChartWeight,
+  skillTreeBonus = SKILL_TREE_BONUS,
+  scoreCoefficientPermyriad = 10000
+) {
   const musicCoefficient = 1 + (liveScoreCoefficientPermil / 1000) * (difficultyLevel - 5);
+  const chartK = chartScoreMultiplier(scoreCoefficientPermyriad);
 
   const baseFactor = totalChartWeight > 0 ? (deckPower * 2.3 * musicCoefficient) / totalChartWeight : 0;
 
@@ -2303,7 +2331,7 @@ export function computeScoreTimeline(timeline, noteDensityEntries, deckPower, li
     let total = 0;
     for (const [code, count] of Object.entries(entry[1])) {
       const weight = NOTE_WEIGHTS_PERFECT_PLUS[strippedTypeCode(code)] || 0;
-      const noteScore = Math.ceil(baseFactor * weight * (1 + comboBonus) * (1 + skillBonus) * (1 + skillTreeBonus));
+      const noteScore = Math.ceil(baseFactor * weight * (1 + comboBonus) * (1 + skillBonus) * (1 + skillTreeBonus) * chartK);
       total += noteScore * count;
     }
     return total;

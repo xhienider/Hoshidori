@@ -2,6 +2,14 @@
  "version": 1,
  "entries": [
   {
+   "id": "2026-12-01-chart-multiplier",
+   "date": "2026-12-01",
+   "title": "Song scores: new chart multiplier",
+   "items": [
+    "Since the game's 1.3.0 update, some songs have their own score multiplier on every note. Scores on the site now include it: Holiday Dream +9.04%, TAKO∞TAKOVER +8.55%, Zettai Chuusei Nanonanora +2.14%, Whisper Whisper Whisper +1.64%, and SUNAO −1.93% (the same on every difficulty). Every other song is unchanged. This affects the Max / Auto scores, Song Ranking, the Events tab and Challenge Live."
+   ]
+  },
+  {
    "id": "2026-12-01-card-roster",
    "date": "2026-12-01",
    "title": "Card Roster",

@@ -3927,13 +3927,16 @@ function computeSongScore(computed, onDensityLoaded = recompute) {
     const liveScoreCoefficientPermil = song.liveScoreCoefficientPermil;
     if (difficultyLevel != null && liveScoreCoefficientPermil != null) {
       const deckPower = computeOverallPowerTotal(result, pureBaseStats, memberOnlyBaseStats, computed.team || state);
+      const chartCoef = chartScoreCoefficient(song, state.difficulty);
       scoreData = computeScoreTimeline(
         timeline,
         noteDensityEntries,
         deckPower,
         liveScoreCoefficientPermil,
         difficultyLevel,
-        noteDensityForDiff.totalChartWeight
+        noteDensityForDiff.totalChartWeight,
+        undefined, // Yellow: the assumed-maxed default
+        chartCoef
       );
       // Auto Live version of the same score, for the Event Points panel.
       scoreData.autoTotal = autoScore(
@@ -3942,7 +3945,9 @@ function computeSongScore(computed, onDensityLoaded = recompute) {
         deckPower,
         liveScoreCoefficientPermil,
         difficultyLevel,
-        noteDensityForDiff.totalChartWeight
+        noteDensityForDiff.totalChartWeight,
+        undefined,
+        chartCoef
       );
     }
   }
@@ -5034,7 +5039,9 @@ async function computeSongRankings(team = state) {
         deckPower,
         liveScoreCoefficientPermil,
         difficultyLevel,
-        noteDensityForDiff.totalChartWeight
+        noteDensityForDiff.totalChartWeight,
+        undefined,
+        chartScoreCoefficient(song, difficulty)
       );
       results.push({ song, difficulty, maxTotalScore: scoreData.grandTotal });
     }
@@ -5085,6 +5092,12 @@ function evaluateChallengeSong(song, yellowMode, team = state) {
   return { song, unitScore, deckPower, yellowPercent, timeline, expected: expectedTimeline(timeline) };
 }
 
+/** A chart's own score multiplier in permyriad (game client 1.3.0; music.json
+ *  `scoreCoefficientPermyriad`, written by tools/add_new_songs.py only when it isn't 10000). */
+function chartScoreCoefficient(song, difficulty) {
+  return song?.scoreCoefficientPermyriad?.[difficulty] ?? 10000;
+}
+
 /** Per-difficulty scores for an evaluated song: {difficulty: {level, auto, fc, max}} - Auto and
  *  full combo with EXPECTED skills, Max = full combo with every skill firing (Builder's Max). */
 function scoreChallengeSong(ev, density) {
@@ -5096,7 +5109,7 @@ function scoreChallengeSong(ev, density) {
     const d = density[difficulty];
     const level = ev.song.difficultyLevels?.[difficulty];
     if (!d || level == null || coef == null) continue;
-    const args = [d.perSecond, ev.deckPower, coef, level, d.totalChartWeight, yellow];
+    const args = [d.perSecond, ev.deckPower, coef, level, d.totalChartWeight, yellow, chartScoreCoefficient(ev.song, difficulty)];
     out[difficulty] = {
       level,
       auto: autoScore(ev.expected, ...args),

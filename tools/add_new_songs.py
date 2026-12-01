@@ -34,6 +34,15 @@ fills in `musicCategory` ("original" | "cover", from Music.json categoryType) on
 that don't have it yet. Added 2026-12-01 for the song picker's Original / Cover filters; new songs
 get the field automatically.
 
+CHART SCORE COEFFICIENT (game client 1.3.0, added 2026-12-01):
+    python add_new_songs.py --new-datamine /path/to/holodori-db-eng-diff-main \
+        --music-json ../data/music.json --sync-score-coefficients
+re-syncs `scoreCoefficientPermyriad` ({easy, normal, hard, expert}, from MusicDifficultyChart.json
+scoreCoefficientPermyriadMultiply) on EVERY existing entry: written only when some difficulty is not
+10000, removed when all are 10000 again. Run it on every new dump - the game can retune old charts.
+The engine multiplies each note by K = value / 10000 at the end of the per-note chain, before the
+ceil (js/unitEngine.js computeScoreTimeline). New songs get the field automatically.
+
 WHAT THIS DOES NOT DO: fetch/verify the .sus chart files themselves - you
 need EVERY difficulty's .sus file (easy/normal/hard/expert) for each new
 song already downloaded into --sus-dir, named chart_{songId}_{difficulty}.sus
@@ -58,7 +67,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 # --- external deps -----------------------------------------------------
-# Only the chart steps need these; --backfill-category runs without them.
+# Only the chart steps need these; --backfill-category / --sync-score-coefficients run without them.
 try:
     from holodori.scores import load_sus
     from holodori.scores.metadata import _timeline
@@ -74,6 +83,33 @@ def require_chart_deps():
     if CHART_DEPS_ERROR is not None:
         print("ERROR: holodori-scores package not importable. See module docstring.", file=sys.stderr)
         raise CHART_DEPS_ERROR
+
+
+def chart_score_coefficients(new_datamine: Path) -> dict:
+    """{musicId: {difficulty: permyriad}} from MusicDifficultyChart.json (client 1.3.0+)."""
+    out: dict = {}
+    for row in load_json(new_datamine / "MusicDifficultyChart.json"):
+        d = row["data"]
+        if "scoreCoefficientPermyriadMultiply" not in d:
+            continue
+        diff = d["difficultyType"].split("_")[-1].lower()
+        out.setdefault(d["musicId"], {})[diff] = int(d["scoreCoefficientPermyriadMultiply"])
+    return out
+
+
+def apply_score_coefficient(entry: dict, coefs: dict) -> bool:
+    """Sets / removes entry['scoreCoefficientPermyriad'] (only kept when some difficulty != 10000).
+    Returns True if the entry changed."""
+    per_diff = coefs.get(entry["id"]) or {}
+    want = {d: per_diff[d] for d in DIFFICULTIES if d in per_diff}
+    keep = want if any(v != 10000 for v in want.values()) else None
+    if keep == entry.get("scoreCoefficientPermyriad"):
+        return False
+    if keep is None:
+        entry.pop("scoreCoefficientPermyriad", None)
+    else:
+        entry["scoreCoefficientPermyriad"] = keep
+    return True
 
 
 def music_category(m: dict) -> str:
@@ -170,7 +206,7 @@ def build_music_entry(song_id: str, new_datamine: Path, sus_dir: Path) -> dict:
     expert_sus = sus_dir / f"chart_{song_id}_expert.sus"
     fever_seconds = get_skill_window_seconds(expert_sus)
 
-    return {
+    entry = {
         "id": song_id,
         "title": title,
         "playingSeconds": m["playingSeconds"],
@@ -188,6 +224,8 @@ def build_music_entry(song_id: str, new_datamine: Path, sus_dir: Path) -> dict:
         # Original / Cover filters in the song picker (added 2026-12-01).
         "musicCategory": music_category(m),
     }
+    apply_score_coefficient(entry, chart_score_coefficients(new_datamine))
+    return entry
 
 
 def main():
@@ -199,7 +237,22 @@ def main():
     p.add_argument("--note-density-dir", type=Path)
     p.add_argument("--dry-run", action="store_true", help="Print what would change without writing files")
     p.add_argument("--backfill-category", action="store_true", help="Only fill in musicCategory on existing entries (see docstring)")
+    p.add_argument("--sync-score-coefficients", action="store_true", help="Only re-sync scoreCoefficientPermyriad on every entry (see docstring)")
     args = p.parse_args()
+
+    if args.sync_score_coefficients:
+        coefs = chart_score_coefficients(args.new_datamine)
+        music = load_json(args.music_json)
+        changed = [e["id"] for e in music if apply_score_coefficient(e, coefs)]
+        with_k = [f"{e['id']} {e['scoreCoefficientPermyriad']}" for e in music if "scoreCoefficientPermyriad" in e]
+        print(f"scoreCoefficientPermyriad changed on {len(changed)} song(s): {changed}")
+        print(f"songs with a coefficient other than 10000 ({len(with_k)}):")
+        for line in with_k:
+            print("  " + line)
+        if not args.dry_run and changed:
+            with open(args.music_json, "w", encoding="utf-8") as f:
+                json.dump(music, f, ensure_ascii=False)
+        return
 
     if args.backfill_category:
         by_id = {x["data"]["id"]: x["data"] for x in load_json(args.new_datamine / "Music.json")}
@@ -221,7 +274,7 @@ def main():
         return
 
     if not (args.old_datamine and args.sus_dir and args.note_density_dir):
-        p.error("--old-datamine, --sus-dir and --note-density-dir are required unless --backfill-category")
+        p.error("--old-datamine, --sus-dir and --note-density-dir are required unless --backfill-category / --sync-score-coefficients")
     require_chart_deps()
 
     new_song_ids = find_new_song_ids(args.old_datamine, args.new_datamine)

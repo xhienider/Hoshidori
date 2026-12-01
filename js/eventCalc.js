@@ -10,7 +10,7 @@
 // roomScore = the results screen's MULTI SCORE (all 5 players + Fever), so the
 // multi rank thresholds below can be used directly as room scores.
 
-import { NOTE_WEIGHTS_PERFECT_PLUS, SKILL_TREE_BONUS } from './unitEngine.js';
+import { NOTE_WEIGHTS_PERFECT_PLUS, SKILL_TREE_BONUS, chartScoreMultiplier } from './unitEngine.js';
 
 export const EVENT_TYPES = {
   point_rally: { label: 'Point Rally', roomDivisor: 60000 },
@@ -94,8 +94,18 @@ export function eventPoints(p) {
  * an expected-value timeline (Challenge Live). skillTreeBonus: Yellow as a fraction, default 10%.
  */
 const AUTO_WEIGHT = { T: 800, F: 800, LS: 800, LE: 800, LFE: 800, LR: 100, LC: 100 };
-export function autoScore(timeline, noteDensityEntries, deckPower, liveScoreCoefficientPermil, difficultyLevel, totalChartWeight, skillTreeBonus = SKILL_TREE_BONUS) {
+export function autoScore(
+  timeline,
+  noteDensityEntries,
+  deckPower,
+  liveScoreCoefficientPermil,
+  difficultyLevel,
+  totalChartWeight,
+  skillTreeBonus = SKILL_TREE_BONUS,
+  scoreCoefficientPermyriad = 10000 // the chart's own multiplier (client 1.3.0), see unitEngine chartScoreMultiplier
+) {
   const musicCoefficient = 1 + (liveScoreCoefficientPermil / 1000) * (difficultyLevel - 5);
+  const chartK = chartScoreMultiplier(scoreCoefficientPermyriad);
   const baseFactor = totalChartWeight > 0 ? (deckPower * 2.3 * musicCoefficient) / totalChartWeight : 0;
   let total = 0;
   for (const point of timeline) {
@@ -105,7 +115,7 @@ export function autoScore(timeline, noteDensityEntries, deckPower, liveScoreCoef
     for (const [code, count] of Object.entries(entry[1])) {
       const key = code.endsWith('!') ? code.slice(0, -1) : code;
       const w = AUTO_WEIGHT[key] ?? (NOTE_WEIGHTS_PERFECT_PLUS[key] ? 800 : 0);
-      total += Math.ceil(baseFactor * w * (1 + skill) * (1 + skillTreeBonus)) * count;
+      total += Math.ceil(baseFactor * w * (1 + skill) * (1 + skillTreeBonus) * chartK) * count;
     }
   }
   return total;
