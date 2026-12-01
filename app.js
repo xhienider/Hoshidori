@@ -3,6 +3,8 @@ import { evaluateLeaderCondition, resolveEffectRecipients } from './js/skillEngi
 import { openMaterialsPage } from './js/materialsPage.js';
 import { readTrackerAccount, trackerCharacterIds, trackerAreaPositions, syncAreaIntoSet, migrateGreenYellowStorage, connectorPatternCells } from './js/materials.js';
 import { openRankPage } from './js/rankPage.js';
+import { openCardRosterPage } from './js/cardRosterPage.js';
+import { readRoster } from './js/cardRoster.js';
 import { openFaqFromHash } from './js/faqPage.js';
 import { openWhatsNew, initWhatsNew } from './js/whatsNew.js';
 import { openAboutPage, openCreditsPage } from './js/aboutPage.js';
@@ -384,6 +386,7 @@ const state = {
     generations: new Set(), // generation strings; empty = no filter
     mainStats: new Set(), // 'performance' | 'technique' | 'sense' (highest permil); empty = no filter
     eventHolomems: false, // only cards of the Event Points panel's event holomems (banner cards first)
+    owned: false, // only cards ticked on the Card Roster page (2026-12-01)
   },
   // Connector picker filters (2026-12-01): pattern shapes (connectPatternKey) and rarities (3/4/5).
   connectorPickerFilters: { shapes: new Set(), rarities: new Set() },
@@ -1824,12 +1827,29 @@ function openPicker(slotState, isLeader) {
 
   addPickerFilters(box, (onChange) => renderFilterBar(onChange), () => renderList(input.value), () => {
     const f = state.pickerFilters;
-    return f.types.size + f.rarities.size + f.generations.size + f.mainStats.size + (f.eventHolomems ? 1 : 0);
+    return f.types.size + f.rarities.size + f.generations.size + f.mainStats.size + (f.eventHolomems ? 1 : 0) + (f.owned ? 1 : 0);
   });
+
+  const count = document.createElement('div');
+  count.className = 'song-picker-count';
+  box.appendChild(count);
 
   const list = document.createElement('div');
   list.className = 'picker-list';
   box.appendChild(list);
+
+  // Card Roster (2026-12-01): owned cards' level / Bloom fill the slot when picked.
+  const roster = readRoster(DATA.byId);
+  /** Sets a slot to a card: the player's own level / Bloom when it's on the Card Roster, else the
+   *  slot keeps its values (level capped at the card's max), as before. */
+  const fillSlot = (slot, m) => {
+    slot.cardId = m.cardId;
+    const mine = roster.cards[m.cardId];
+    if (mine) {
+      slot.level = mine.level;
+      slot.bloom = mine.bloom;
+    } else slot.level = Math.min(slot.level, maxLevelFor(m));
+  };
 
   const close = document.createElement('div');
   close.className = 'picker-close';
@@ -1867,8 +1887,7 @@ function openPicker(slotState, isLeader) {
     const yes = panel.querySelector('.picker-confirm-yes');
     if (yes) {
       yes.onclick = () => {
-        other.cardId = m.cardId;
-        other.level = Math.min(other.level, maxLevelFor(m));
+        fillSlot(other, m);
         overlay.remove();
         renderSelectionRow();
         recompute();
@@ -1900,7 +1919,8 @@ function openPicker(slotState, isLeader) {
       .filter((m) => !f.rarities.size || f.rarities.has(rarityNumber(m.rarity)))
       .filter((m) => !f.generations.size || f.generations.has(m.generation))
       .filter((m) => !f.mainStats.size || f.mainStats.has(mainStatOf(m)))
-      .slice(0, 60);
+      .filter((m) => !f.owned || roster.cards[m.cardId]);
+    count.textContent = `${matches.length} card${matches.length === 1 ? '' : 's'}${f.owned ? ' you own' : ''}`;
 
     if (!matches.length) {
       const empty = document.createElement('div');
@@ -1930,6 +1950,13 @@ function openPicker(slotState, isLeader) {
       sub.className = 'picker-item-sub';
       sub.textContent = m.cardSubtitle || '';
       info.appendChild(sub);
+      const mine = roster.cards[m.cardId];
+      if (mine) {
+        const own = document.createElement('div');
+        own.className = 'picker-item-sub picker-owned-line';
+        own.textContent = `\u2713 Owned \u00b7 Lv${mine.level} \u00b7 Bloom ${mine.bloom}`;
+        info.appendChild(own);
+      }
       item.appendChild(info);
 
       const takenIndex = takenBy.get(m.characterId);
@@ -1946,8 +1973,7 @@ function openPicker(slotState, isLeader) {
       }
 
       item.onclick = () => {
-        slotState.cardId = m.cardId;
-        slotState.level = Math.min(slotState.level, maxLevelFor(m));
+        fillSlot(slotState, m);
         overlay.remove();
         renderSelectionRow();
         recompute();
@@ -2122,6 +2148,30 @@ function renderFilterBar(onChange) {
   });
   bar.appendChild(eventGroup);
 
+  // Mine: only cards ticked on the Card Roster page (2026-12-01).
+  const mineGroup = document.createElement('div');
+  mineGroup.className = 'filter-group';
+  mineGroup.innerHTML = '<span class="filter-group-label">Mine</span>';
+  const ownedChip = document.createElement('label');
+  ownedChip.className = 'filter-checkbox';
+  const ownedCb = document.createElement('input');
+  ownedCb.type = 'checkbox';
+  ownedCb.checked = f.owned;
+  ownedCb.onchange = () => {
+    f.owned = ownedCb.checked;
+    onChange();
+  };
+  ownedChip.appendChild(ownedCb);
+  ownedChip.appendChild(document.createTextNode('Cards I own'));
+  const ownedCount = Object.keys(readRoster(DATA.byId).cards).length;
+  if (!ownedCount && !f.owned) {
+    ownedCb.disabled = true;
+    ownedChip.classList.add('is-disabled');
+    ownedChip.title = 'Tick your cards on the Card Roster page (Roster menu) first.';
+  } else ownedChip.title = `${ownedCount} card${ownedCount === 1 ? '' : 's'} on your Card Roster (Roster menu). Picking one fills in its level and Bloom.`;
+  mineGroup.appendChild(ownedChip);
+  bar.appendChild(mineGroup);
+
   const clearBtn = document.createElement('button');
   clearBtn.type = 'button';
   clearBtn.className = 'filter-clear-btn';
@@ -2132,6 +2182,7 @@ function renderFilterBar(onChange) {
     f.generations.clear();
     f.mainStats.clear();
     f.eventHolomems = false;
+    f.owned = false;
     onChange();
     // Re-render the bar itself so checkboxes visually reset too.
     bar.replaceWith(renderFilterBar(onChange));
@@ -2909,6 +2960,16 @@ const PAGE_OPENERS = {
   compare: (r) => openComparePage(r?.tab),
   boards: () => openHolomemBoards(),
   'rank-calc': () => openRankPage(),
+  'my-cards': () =>
+    openCardRosterPage({
+      members: DATA.members,
+      cardsById: DATA.byId,
+      rarityNumber,
+      rarityLabel,
+      attrLabel,
+      attrClass,
+      genLabel,
+    }),
   cards: () => openCardViewer(),
   songs: () => openMusicViewer(),
   'cost-calc': () => openCostCalculator(),

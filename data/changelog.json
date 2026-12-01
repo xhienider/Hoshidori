@@ -2,6 +2,15 @@
  "version": 1,
  "entries": [
   {
+   "id": "2026-12-01-card-roster",
+   "date": "2026-12-01",
+   "title": "Card Roster",
+   "items": [
+    "New <a href=\"#my-cards\">Card Roster</a> page (Roster menu): tick the cards you own and enter each one's level and Bloom. Filter by owned / not owned, rarity, type and generation, and use <b>Own all shown</b> to tick a whole group at once (for example every 3★).",
+    "Team Builder card picker: a <b>Cards I own</b> filter, an \"Owned · Lv · Bloom\" line on your cards, and picking one of your cards fills in its level and Bloom. The picker also lists every card now, with a count."
+   ]
+  },
+  {
    "id": "2026-12-01-connect-effects",
    "date": "2026-12-01",
    "title": "Connect effects on Holomem Boards",

@@ -18,6 +18,9 @@ const GUIDE_HTML = `
       <li><b>Pick a team.</b> In the <a href="#builder/unit">Team Builder</a>, choose a leader and five
       members, and set each card's level and Bloom as they are in the game. To change the order,
       drag a member onto another slot (on a phone, press and hold first) or use the arrows.</li>
+      <li><b>Optional: enter your cards once.</b> On the <a href="#my-cards">Card Roster</a> (Roster menu), tick
+      the cards you own and their level and Bloom. The card picker can then show only your cards
+      (<b>Cards I own</b>), and picking one fills in its level and Bloom for you.</li>
       <li><b>Match the boards with the game.</b> Press <b>Board</b> on each card and unlock the same
       nodes you have in-game: Red for the leader, Blue for the members.</li>
       <li><b>Just starting? Use Manual for the Holomem Board Bonus.</b> In the <b>Unit</b> tab, set

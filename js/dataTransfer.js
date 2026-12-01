@@ -104,6 +104,8 @@ export function summarizeData(data) {
   if (countKeys(materials?.boards) || countKeys(materials?.held)) {
     lines.push(`Materials Tracker: ${plural(countKeys(materials.boards), 'holomem')}${countKeys(materials.held) ? ', held items' : ''}`);
   }
+  const cards = take('hoshidori_cards_v1'); // Card Roster (2026-12-01)
+  if (countKeys(cards?.cards)) lines.push(`Card Roster: ${plural(countKeys(cards.cards), 'card')} owned`);
   const rank = take('hoshidori_rank_v1');
   if (countKeys(rank?.chars)) lines.push(`Holomem Rank Calc: ${plural(countKeys(rank.chars), 'holomem')}`);
   const settings = [];
