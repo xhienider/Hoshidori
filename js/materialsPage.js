@@ -8,8 +8,10 @@
  * Team Builder reads Green / Yellow from it (app.js applyRosterAccount); Red / Blue
  * stay the Builder's / presets' own. app.js passes ctx:
  *   onChange(account)                        - after every save (Builder re-scores)
- *   renderEffects(container, characterId, {setContentConnector, refresh})
- *                                            - the Green / Yellow effects panel
+ *   renderEffects(container, characterId, {board, unlocked, setSlotConnector, refresh})
+ *                                            - the effects panel + the four connect slots
+ *   connectorPatterns(characterId)           - [{slotType, pattern, colorVar, label}] to ring
+ *                                              on the board diagram (2026-12-01)
  *
  * All the math lives in js/materials.js; this file is DOM only.
  */
@@ -26,6 +28,7 @@ import {
   presetDelta,
   normalizeAccount,
   readTrackerAccount,
+  connectorPatternCells,
   genRank,
   sortCharacters,
   unlockedNodeCount,
@@ -130,7 +133,7 @@ export async function openMaterialsPage(ctx = {}) {
     el(
       'div',
       'board-editor-subtitle',
-      'Copy each holomem’s unlocked nodes from the game once - no reset needed. The Team Builder uses the Green and Yellow boards entered here; Red and Blue can be pulled into a team with "Sync Red/Blue". Spent + what you hold = everything you’ve earned. Saved in this browser.'
+      'Copy each holomem’s unlocked nodes and connect effects from the game once - no reset needed. The Team Builder uses the Green and Yellow boards entered here; Red and Blue (with their connectors) can be pulled into a team with "Sync Red/Blue". Spent + what you hold = everything you’ve earned. Saved in this browser.'
     )
   );
   header.appendChild(titleWrap);
@@ -368,6 +371,37 @@ export async function openMaterialsPage(ctx = {}) {
         svg.appendChild(img);
       }
     }
+    // Connect effects (2026-12-01): ring every node of this tab that a connector's pattern lands on -
+    // solid on unlocked nodes (boosted), dashed on locked ones (would be boosted once unlocked).
+    // Slots that aren't unlocked yet draw nothing. ctx.connectorPatterns comes from app.js.
+    const ringed = new Map(); // node id -> number of rings already drawn (rings nest outward)
+    for (const cp of ctx.connectorPatterns?.(selectedCharacterId) || []) {
+      const hit = connectorPatternCells(board, cp.slotType, cp.pattern, unlocked);
+      if (!hit?.slotUnlocked) continue;
+      for (const { node } of hit.cells) {
+        if (!node || node.kind === 'connector' || node.area !== activeArea) continue;
+        const n = ringed.get(node.id) || 0;
+        ringed.set(node.id, n + 1);
+        const baseR = node.grade >= 3 ? 15 : node.grade >= 2 ? 13 : 10;
+        const r = baseR + 5 + n * 4.5;
+        const halo = document.createElementNS(svgNS, 'circle'); // dark gap so the ring reads on same-colour nodes
+        halo.setAttribute('cx', sx(node.x));
+        halo.setAttribute('cy', sy(node.y));
+        halo.setAttribute('r', r);
+        halo.setAttribute('class', 'mat-connect-halo');
+        svg.appendChild(halo);
+        const ring = document.createElementNS(svgNS, 'circle');
+        ring.setAttribute('cx', sx(node.x));
+        ring.setAttribute('cy', sy(node.y));
+        ring.setAttribute('r', r);
+        ring.setAttribute('class', 'mat-connect-ring' + (unlocked.has(node.id) ? '' : ' locked'));
+        ring.style.setProperty('--ring-color', `var(${cp.colorVar})`);
+        const title = document.createElementNS(svgNS, 'title');
+        title.textContent = `${cp.label}: ${unlocked.has(node.id) ? 'boosts this node' : 'would boost this node once unlocked'}`;
+        ring.appendChild(title);
+        svg.appendChild(ring);
+      }
+    }
     container.appendChild(svg);
 
     const s = summarizeCharacter(board, unlocked)[activeArea];
@@ -375,7 +409,9 @@ export async function openMaterialsPage(ctx = {}) {
       el(
         'div',
         'board-diagram-legend',
-        `${s.unlockedCount}/${s.totalCount} nodes · spent ${costText(s.spent.cost, boardMaterials)} · left ${costText(s.remaining.cost, boardMaterials)} · big = 2★ (Hexa), biggest = 3★ (Star Cube) · click to unlock/lock (far nodes unlock the path)`
+        `${s.unlockedCount}/${s.totalCount} nodes · spent ${costText(s.spent.cost, boardMaterials)} · left ${costText(s.remaining.cost, boardMaterials)} · big = 2★ (Hexa), biggest = 3★ (Star Cube) · click to unlock/lock (far nodes unlock the path)${
+          ringed.size ? ' · rings = nodes a connect effect boosts (dashed = still locked)' : ''
+        }`
       )
     );
   }
@@ -419,10 +455,23 @@ export async function openMaterialsPage(ctx = {}) {
         rightPanel.appendChild(effects);
         const characterId = selectedCharacterId;
         ctx.renderEffects(effects, characterId, {
-          setContentConnector: (sel) => {
-            if (sel) account.connectors[characterId] = sel;
-            else delete account.connectors[characterId];
+          board: getCharacterBoard(boardMaterials, characterId),
+          unlocked: unlockedOf(characterId),
+          // slotType 'content' = Yellow's own slot (account.connectors); leader / member / center go to
+          // account.connectSlots. sel = {connectorCardId, connectorBloom} or null to clear.
+          setSlotConnector: (slotType, sel) => {
+            if (slotType === 'content') {
+              if (sel) account.connectors[characterId] = sel;
+              else delete account.connectors[characterId];
+            } else {
+              const slots = { ...(account.connectSlots[characterId] || {}) };
+              if (sel) slots[slotType] = sel;
+              else delete slots[slotType];
+              if (Object.keys(slots).length) account.connectSlots[characterId] = slots;
+              else delete account.connectSlots[characterId];
+            }
             save();
+            renderMiddle();
             renderRight();
           },
           refresh: () => renderRight(),
@@ -514,6 +563,7 @@ export async function openMaterialsPage(ctx = {}) {
         account.boards = imported.boards;
         account.held = imported.held;
         account.connectors = imported.connectors;
+        account.connectSlots = imported.connectSlots;
         save();
         statusMessage = statusMessage || `Imported ${Object.keys(imported.boards).length} holomems from ${file.name}.`;
       } catch {
@@ -533,6 +583,7 @@ export async function openMaterialsPage(ctx = {}) {
       account.boards = {};
       account.held = {};
       account.connectors = {};
+      account.connectSlots = {};
       save();
       renderAll();
     };

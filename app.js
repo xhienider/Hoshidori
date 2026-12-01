@@ -1,7 +1,7 @@
 import { resolveMemberStats, getStatRoles, getSkillLevel, SKILL_LEVEL_TYPES } from './js/statEngine.js';
 import { evaluateLeaderCondition, resolveEffectRecipients } from './js/skillEngine.js';
 import { openMaterialsPage } from './js/materialsPage.js';
-import { readTrackerAccount, trackerCharacterIds, trackerAreaPositions, syncAreaIntoSet, migrateGreenYellowStorage } from './js/materials.js';
+import { readTrackerAccount, trackerCharacterIds, trackerAreaPositions, syncAreaIntoSet, migrateGreenYellowStorage, connectorPatternCells } from './js/materials.js';
 import { openRankPage } from './js/rankPage.js';
 import { openFaqFromHash } from './js/faqPage.js';
 import { openWhatsNew, initWhatsNew } from './js/whatsNew.js';
@@ -80,6 +80,14 @@ const EFFECT_LABELS = {
 };
 
 const AREA_ICON = { leader: '\ud83d\udd34', member: '\ud83d\udd35', center: '\ud83c\udfaf' };
+
+/** The four connect slots on the Holomem Boards page (2026-12-01), in the game's order. */
+const CONNECT_SLOTS = [
+  { type: 'leader', label: 'Red (leader)', short: 'Red', colorVar: '--red-node' },
+  { type: 'member', label: 'Blue (member)', short: 'Blue', colorVar: '--blue-node' },
+  { type: 'center', label: 'Center', short: 'Center', colorVar: '--orange' },
+  { type: 'content', label: 'Yellow (content)', short: 'Yellow', colorVar: '--yellow-node' },
+];
 
 /** Builds a small SVG grid icon previewing a connect effect's relative node pattern,
  *  mimicking the in-game "N Node Effect" preview graphic. */
@@ -302,6 +310,20 @@ function applyRosterAccount(account) {
   }
   state.greenYellowBoardSelections = selections;
   state.greenYellowConnectSelections = { ...(account?.connectors || {}) };
+  // Red / Blue / Center connectors saved with the boards (2026-12-01). Teams copy them with
+  // "Sync Red/Blue from Holomem Boards"; Yellow reads the Center from here (yellowConnectSelections).
+  state.rosterConnectSlots = { ...(account?.connectSlots || {}) };
+}
+
+/** The connect-slot map Yellow's Score Bonus reads for the Center slot: the Center saved on Holomem
+ *  Boards wins, else the team's own Center (as before 2026-12-01, so nothing changes until a Center
+ *  is entered there). Yellow is roster-wide, so the real in-game Center is the right one. */
+function yellowConnectSelections() {
+  const out = { ...state.connectSelections };
+  for (const [characterId, slots] of Object.entries(state.rosterConnectSlots || {})) {
+    if (slots.center) out[characterId] = { ...(out[characterId] || {}), center: slots.center };
+  }
+  return out;
 }
 
 const NOTE_DENSITY_CACHE = {}; // songId -> {easy:[...], normal:[...], hard:[...], expert:[...]} | null
@@ -363,6 +385,8 @@ const state = {
     mainStats: new Set(), // 'performance' | 'technique' | 'sense' (highest permil); empty = no filter
     eventHolomems: false, // only cards of the Event Points panel's event holomems (banner cards first)
   },
+  // Connector picker filters (2026-12-01): pattern shapes (connectPatternKey) and rarities (3/4/5).
+  connectorPickerFilters: { shapes: new Set(), rarities: new Set() },
   // Song picker filters (2026-12-01). Kept for the session like pickerFilters. Within a group any
   // ticked option matches (OR); groups combine with AND.
   songPickerFilters: {
@@ -382,6 +406,7 @@ const state = {
   coverageShowBonusText: true, // main builder's sec-by-sec table: whether each active member's cell shows its "X% + Y% @ Z%" bonus text, or just the winner/suppressed highlight color with no text
   coverageShowScoreNumbers: true, // main builder's sec-by-sec table: whether each active member's cell shows its small per-second theoretical-score subtext
   greenYellowBoardSelections: {}, // player's unlocked Card(green)/Content(yellow) board positions, per character: { characterId: Set of "x,y" keys }. Interpreted against whichever of the 2 shared layouts (data/green_yellow_board.json) that character's board_categories.json entry maps to via greenYellowVariant.
+  rosterConnectSlots: {}, // Holomem Boards' Red/Blue/Center connectors: { characterId: { leader?, member?, center?: {connectorCardId, connectorBloom} } } (2026-12-01)
   greenYellowConnectSelections: {}, // Yellow(Content)-only connector assignment, GLOBAL per character (not team-scoped, unlike state.connectSelections) - matches how Yellow itself applies regardless of current unit: { characterId: {connectorCardId, connectorBloom} }. Green has no connect-effect mechanic at all (confirmed: ALL_MEMBER area has no CONNECTION-type bridge node and no dedicated connect-effect-extent).
 };
 
@@ -855,7 +880,27 @@ function makeTrackerSyncButton(label, characterIds, onSync) {
   return btn;
 }
 
-/** Builder masthead button: leader's Red + every unit member's Blue. */
+/** Copies a holomem's connectors from the Holomem Boards record into the team (2026-12-01):
+ *  slotTypes = ['leader', 'center'] for a Red sync, ['member', 'center'] for a Blue sync. Only
+ *  holomems with connectors entered there are touched (then each slot is replaced exactly,
+ *  including clearing one that's empty there), so a sync never wipes a team's what-if connectors
+ *  for a holomem whose connectors were never entered. Returns how many slots it set. */
+function syncConnectorsFromRecord(account, characterId, slotTypes) {
+  const recorded = account.connectSlots?.[characterId];
+  if (!recorded) return 0;
+  if (!state.connectSelections[characterId]) state.connectSelections[characterId] = {};
+  const config = state.connectSelections[characterId];
+  let set = 0;
+  for (const slotType of slotTypes) {
+    if (recorded[slotType]) {
+      config[slotType] = { ...recorded[slotType] };
+      set++;
+    } else delete config[slotType];
+  }
+  return set;
+}
+
+/** Builder masthead button: leader's Red + every unit member's Blue (nodes and connectors). */
 async function syncTeamFromTracker() {
   const boardMaterials = await loadTrackerBoardMaterials();
   const account = readTrackerAccount(boardMaterials);
@@ -873,6 +918,7 @@ async function syncTeamFromTracker() {
     if (!state.boardSelections[characterId]) state.boardSelections[characterId] = new Set();
     const sel = state.boardSelections[characterId];
     const result = syncAreaFromTracker(boardMaterials, account, characterId, area, sel, builderKnownPositions(characterId));
+    syncConnectorsFromRecord(account, characterId, area === 'red' ? ['leader', 'center'] : ['member', 'center']);
     if (!result) {
       missing.push(DATA.boardCategories[characterId].characterName);
       continue;
@@ -922,13 +968,15 @@ function openBoardEditor(card, isLeaderSlotContext) {
   header.appendChild(
     makeTrackerSyncButton(`Sync ${isLeaderSlotContext ? 'Red' : 'Blue'} from Holomem Boards`, [characterId], async () => {
       const boardMaterials = await loadTrackerBoardMaterials();
-      const result = syncAreaFromTracker(boardMaterials, readTrackerAccount(boardMaterials), characterId, syncArea, sel, new Set(boardIndex.keys()));
-      if (!result) return 'Not in tracker';
+      const account = readTrackerAccount(boardMaterials);
+      const result = syncAreaFromTracker(boardMaterials, account, characterId, syncArea, sel, new Set(boardIndex.keys()));
+      const connectors = syncConnectorsFromRecord(account, characterId, syncArea === 'red' ? ['leader', 'center'] : ['member', 'center']);
+      if (!result && !connectors) return 'Not in tracker';
       const pruned = pruneDisconnected(sel);
       sel.clear();
       for (const p of pruned) sel.add(p);
       refreshEditor();
-      return `Synced \u2713 (${result.added} nodes)`;
+      return `Synced \u2713 (${result ? result.added : 0} nodes${connectors ? `, ${connectors} connector${connectors === 1 ? '' : 's'}` : ''})`;
     })
   );
   box.appendChild(header);
@@ -1197,87 +1245,11 @@ function openBoardEditor(card, isLeaderSlotContext) {
   }
 
   function openConnectorPicker(slotType, receivingCharacterId) {
-    const pOverlay = document.createElement('div');
-    pOverlay.className = 'picker-overlay';
-    const pBox = document.createElement('div');
-    pBox.className = 'picker-box';
-    const searchWrap = document.createElement('div');
-    searchWrap.className = 'picker-search';
-    const input = document.createElement('input');
-    input.placeholder = 'Search for a connector\u2026';
-    searchWrap.appendChild(input);
-    pBox.appendChild(searchWrap);
-    const pList = document.createElement('div');
-    pList.className = 'picker-list';
-    pBox.appendChild(pList);
-    const pClose = document.createElement('div');
-    pClose.className = 'picker-close';
-    pClose.textContent = 'CLOSE';
-    pClose.onclick = () => pOverlay.remove();
-    pBox.appendChild(pClose);
-
-    const eligibleArea = slotType; // used only for the info hint below, not as a filter
-    function renderPList(query) {
-      pList.innerHTML = '';
-      const q = query.trim().toLowerCase();
-      const matches = DATA.members.filter((m) => {
-        const info = DATA.cardConnectInfo[m.cardId];
-        if (!info) return false;
-        if (q && !m.characterName?.toLowerCase().includes(q) && !m.cardSubtitle?.toLowerCase().includes(q)) return false;
-        return true;
-      }).slice(0, 60);
-
-      if (!matches.length) {
-        const empty = document.createElement('div');
-        empty.className = 'empty-state';
-        if (q) {
-          const matchingCards = DATA.members.filter(
-            (m) => m.characterName?.toLowerCase().includes(q) || m.cardSubtitle?.toLowerCase().includes(q)
-          );
-          empty.textContent = matchingCards.length
-            ? `No card matching "${query.trim()}" has a Connect Effect.`
-            : `No character matching "${query.trim()}" found.`;
-        } else {
-          empty.textContent = 'No connect-eligible characters found.';
-        }
-        pList.appendChild(empty);
-        return;
-      }
-      for (const m of matches) {
-        const info = DATA.cardConnectInfo[m.cardId];
-        const item = document.createElement('div');
-        item.className = 'picker-item';
-        const portrait = document.createElement('img');
-        portrait.className = 'picker-item-portrait';
-        portrait.src = `images/cards/${m.cardId}.webp`;
-        portrait.alt = m.characterName;
-        portrait.loading = 'lazy';
-        item.appendChild(portrait);
-        const infoDiv = document.createElement('div');
-        infoDiv.innerHTML = `<div class="picker-item-name">${m.characterName} <span class="rarity-badge">${rarityLabel(m.rarity)}</span></div><div class="picker-item-sub">${m.cardSubtitle || ''}</div><div class="picker-item-sub">${info.nodeCount}-node pattern \u00b7 +${(info.boostPermilLevel1/10).toFixed(0)}\u2013${(info.boostPermilLevel2/10).toFixed(0)}%</div>`;
-        item.appendChild(infoDiv);
-        const patternWrap = document.createElement('div');
-        patternWrap.className = 'pattern-icon-wrap';
-        patternWrap.innerHTML = buildPatternIcon(info.pattern, info.area === 'leader' ? '--red-node' : info.area === 'member' ? '--blue-node' : '--orange');
-        item.appendChild(patternWrap);
-        item.onclick = () => {
-          if (!state.connectSelections[receivingCharacterId]) state.connectSelections[receivingCharacterId] = {};
-          state.connectSelections[receivingCharacterId][slotType] = {
-            connectorCardId: m.cardId,
-            connectorBloom: 0,
-          };
-          pOverlay.remove();
-          refreshEditor();
-        };
-        pList.appendChild(item);
-      }
-    }
-    input.addEventListener('input', () => renderPList(input.value));
-    renderPList('');
-    pOverlay.appendChild(pBox);
-    pOverlay.addEventListener('click', (e) => { if (e.target === pOverlay) pOverlay.remove(); });
-    document.body.appendChild(pOverlay);
-    input.focus();
+    openConnectorCardPicker((sel) => {
+      if (!state.connectSelections[receivingCharacterId]) state.connectSelections[receivingCharacterId] = {};
+      state.connectSelections[receivingCharacterId][slotType] = sel;
+      refreshEditor();
+    });
   }
 
   refreshEditor();
@@ -1306,8 +1278,9 @@ function openBoardEditor(card, isLeaderSlotContext) {
 // ---------------------------------------------------------------------------
 const GY_SINGER_TYPE_LABELS = { solo: 'Solo', group: 'Group', all: 'All (hololive)' };
 
-/** opts: { setContentConnector(sel|null) } - the page saves Yellow's own bridge pick in the
- *  boards record; the Center slot is the Team Builder's (state.connectSelections). */
+/** opts: { board, unlocked (Set of node ids), setSlotConnector(slotType, sel|null), refresh() } -
+ *  the page saves every connector in the boards record: 'content' (Yellow's own slot) in
+ *  account.connectors, 'leader' / 'member' / 'center' in account.connectSlots (2026-12-01). */
 function renderBoardEffects(container, characterId, opts) {
   container.innerHTML = '';
   const cdata = DATA.boardCategories?.[characterId];
@@ -1384,56 +1357,94 @@ function renderBoardEffects(container, characterId, opts) {
           DATA.cardConnectInfo,
           DATA.byId,
           DATA.cardPotentials,
-          state.connectSelections
+          yellowConnectSelections()
         ) / 10
       ).toFixed(1)}%`,
     ])
   );
 
-  // Yellow connect effects: her own bridge slot (saved with her board) + Center (Team Builder's)
+  // Connect effects (2026-12-01): all four slots, saved with her boards on this page - her real
+  // in-game setup. Red / Blue / Center reach a team via "Sync Red/Blue from Holomem Boards";
+  // Content (Yellow's own slot) and the Center here feed Yellow directly.
   const heading = document.createElement('div');
   heading.className = 'board-group-label';
   heading.innerHTML =
-    'Yellow — Connect Effect <span class="board-info-icon" title="Assign a connector card; her boost applies to whichever of this holomem’s unlocked Yellow nodes fall in its pattern. Both are standing assignments for this holomem, not tied to a team. Center is the same assignment as the Team Builder’s board editor.">ⓘ</span>';
+    'Connect Effects <span class="board-info-icon" title="The connector cards in her four connect slots in-game. Each boosts whichever of her unlocked nodes fall in its pattern (ringed on the board). Teams pick up Red, Blue and Center with Sync Red/Blue from Holomem Boards; Yellow and Center count for her Yellow Score Bonus straight away.">ⓘ</span>';
   container.appendChild(heading);
-  const slotRow = (text, setup, setSetup) => {
+  const recordSlots = state.rosterConnectSlots[characterId] || {};
+  for (const slot of CONNECT_SLOTS) {
+    const setup = slot.type === 'content' ? state.greenYellowConnectSelections[characterId] : recordSlots[slot.type];
     const row = document.createElement('div');
     row.className = 'connect-slot-row';
     const head = document.createElement('div');
     head.className = 'connect-slot-head';
-    head.textContent = text;
-    row.appendChild(head);
+    const label = document.createElement('span');
+    label.className = 'connect-slot-label';
+    label.style.setProperty('--slot-color', `var(${slot.colorVar})`);
+    label.textContent = slot.label;
+    head.appendChild(label);
     const card = setup?.connectorCardId ? DATA.byId[setup.connectorCardId] : null;
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'board-btn';
     btn.textContent = card ? `${card.characterName}${card.cardSubtitle ? ' · ' + card.cardSubtitle : ''}` : 'Choose connector';
-    btn.onclick = () => openConnectorCardPicker((sel) => setSetup(sel));
-    row.appendChild(btn);
+    btn.onclick = () => openConnectorCardPicker((sel) => opts.setSlotConnector(slot.type, sel));
+    head.appendChild(btn);
+    const connInfo = card ? DATA.cardConnectInfo[card.cardId] : null;
+    if (connInfo?.pattern) {
+      const wrap = document.createElement('span');
+      wrap.className = 'pattern-icon-wrap inline';
+      wrap.innerHTML = buildPatternIcon(connInfo.pattern, slot.colorVar);
+      head.appendChild(wrap);
+    }
     if (card) {
-      const connInfo = DATA.cardConnectInfo[card.cardId];
-      if (connInfo?.pattern) {
-        const wrap = document.createElement('span');
-        wrap.className = 'pattern-icon-wrap inline';
-        wrap.innerHTML = buildPatternIcon(connInfo.pattern, '--orange');
-        row.appendChild(wrap);
-      }
       const clear = document.createElement('button');
       clear.type = 'button';
       clear.className = 'board-btn';
-      clear.textContent = 'Clear';
-      clear.onclick = () => setSetup(null);
-      row.appendChild(clear);
+      clear.textContent = '✕';
+      clear.title = 'Remove this connector';
+      clear.onclick = () => opts.setSlotConnector(slot.type, null);
+      head.appendChild(clear);
+    }
+    row.appendChild(head);
+    if (card) {
+      const bloomRow = document.createElement('div');
+      bloomRow.className = 'connect-bloom-row';
+      bloomRow.innerHTML = '<span class="slot-sub">Connector Bloom</span>';
+      const bloomInput = document.createElement('input');
+      bloomInput.className = 'mini-input';
+      bloomInput.type = 'number';
+      bloomInput.min = 0;
+      bloomInput.max = 5;
+      bloomInput.value = setup.connectorBloom || 0;
+      bloomInput.onchange = () => opts.setSlotConnector(slot.type, { ...setup, connectorBloom: clamp(Number(bloomInput.value), 0, 5) });
+      bloomRow.appendChild(bloomInput);
+      const info = getConnectorInfo(card, setup.connectorBloom || 0, DATA.cardConnectInfo, DATA.cardPotentials);
+      if (info) {
+        const infoSpan = document.createElement('span');
+        infoSpan.className = 'connect-info';
+        infoSpan.textContent = `${info.nodeCount} node effect · +${(info.boostPermil / 10).toFixed(0)}% (Lv${info.level})`;
+        bloomRow.appendChild(infoSpan);
+      }
+      row.appendChild(bloomRow);
+      if (connInfo?.pattern && opts.board) {
+        const hit = connectorPatternCells(opts.board, slot.type, connInfo.pattern, opts.unlocked);
+        const line = document.createElement('div');
+        line.className = 'connect-budget-line';
+        if (!hit) line.textContent = 'Her board has no such slot.';
+        else if (!hit.slotUnlocked) line.textContent = `Unlock her ${slot.short} connect slot first (Dream Rank ${hit.slotNode.dreamRank}) - until then it boosts nothing.`;
+        else {
+          const nodes = hit.cells.filter((c) => c.node && c.node.kind !== 'connector');
+          const on = nodes.filter((c) => opts.unlocked.has(c.node.id)).length;
+          line.textContent = `Boosts ${on} of her unlocked node${on === 1 ? '' : 's'}${
+            nodes.length > on ? ` (${nodes.length - on} more in the pattern once unlocked)` : ''
+          }${hit.cells.length > nodes.length ? ` · ${hit.cells.length - nodes.length} cell${hit.cells.length - nodes.length === 1 ? '' : 's'} on empty space` : ''}.`;
+        }
+        row.appendChild(line);
+      }
     }
     container.appendChild(row);
-  };
-  slotRow('Content (own bridge)', state.greenYellowConnectSelections[characterId], (sel) => opts.setContentConnector(sel));
-  slotRow('Center (shared with the Team Builder)', state.connectSelections[characterId]?.center, (sel) => {
-    if (!state.connectSelections[characterId]) state.connectSelections[characterId] = {};
-    state.connectSelections[characterId].center = sel;
-    recompute();
-    opts.refresh();
-  });
+  }
 
   const note = document.createElement('div');
   note.className = 'estimate-note';
@@ -1442,8 +1453,43 @@ function renderBoardEffects(container, characterId, opts) {
   container.appendChild(note);
 }
 
-/** Connector card picker (every connect-capable card - the game doesn't filter by area). */
+/** Canonical key for a connect pattern (cell order doesn't matter; orientation does). */
+function connectPatternKey(pattern) {
+  return (pattern || [])
+    .map((p) => `${p.x || 0},${p.y || 0}`)
+    .sort()
+    .join(';');
+}
+
+/** Every distinct pattern among connect-capable cards: [{key, pattern, nodeCount, cards}], fewest
+ *  nodes first, then the most common. Built once. */
+let connectShapesCache = null;
+function connectShapes() {
+  if (connectShapesCache) return connectShapesCache;
+  const byKey = new Map();
+  for (const m of DATA.members) {
+    const info = DATA.cardConnectInfo[m.cardId];
+    if (!info?.pattern) continue;
+    const key = connectPatternKey(info.pattern);
+    if (!byKey.has(key)) byKey.set(key, { key, pattern: info.pattern, nodeCount: info.pattern.length, cards: 0 });
+    byKey.get(key).cards++;
+  }
+  connectShapesCache = [...byKey.values()].sort((a, b) => a.nodeCount - b.nodeCount || b.cards - a.cards || a.key.localeCompare(b.key));
+  return connectShapesCache;
+}
+
+/** Pattern icon colour for a connector card: its own slot area's colour (the game doesn't restrict
+ *  which slot a card goes in, so this is only a hint). */
+function connectorAreaColor(info) {
+  return info?.area === 'leader' ? '--red-node' : info?.area === 'member' ? '--blue-node' : info?.area === 'content' ? '--yellow-node' : '--orange';
+}
+
+/** Connector card picker (every connect-capable card - the game doesn't filter by area). Shared by
+ *  the Team Builder's board editor and the Holomem Boards page. Filters (2026-12-01): Shape
+ *  (dropdown of every distinct pattern, drawn as icons) and Rarity; kept for the session in
+ *  state.connectorPickerFilters. onPick({connectorCardId, connectorBloom: 0}). */
 function openConnectorCardPicker(onPick) {
+  const f = state.connectorPickerFilters;
   const pOverlay = document.createElement('div');
   pOverlay.className = 'picker-overlay';
   const pBox = document.createElement('div');
@@ -1454,6 +1500,10 @@ function openConnectorCardPicker(onPick) {
   input.placeholder = 'Search for a connector…';
   searchWrap.appendChild(input);
   pBox.appendChild(searchWrap);
+  addPickerFilters(pBox, (onChange) => renderConnectorFilterBar(onChange), () => renderPList(input.value), () => f.shapes.size + f.rarities.size);
+  const count = document.createElement('div');
+  count.className = 'song-picker-count';
+  pBox.appendChild(count);
   const pList = document.createElement('div');
   pList.className = 'picker-list';
   pBox.appendChild(pList);
@@ -1462,16 +1512,22 @@ function openConnectorCardPicker(onPick) {
   pClose.textContent = 'CLOSE';
   pClose.onclick = () => pOverlay.remove();
   pBox.appendChild(pClose);
+  const allConnectors = DATA.members.filter((m) => DATA.cardConnectInfo[m.cardId]);
   function renderPList(query) {
     pList.innerHTML = '';
     const q = query.trim().toLowerCase();
-    const matches = DATA.members
-      .filter((m) => DATA.cardConnectInfo[m.cardId] && (!q || m.characterName?.toLowerCase().includes(q) || m.cardSubtitle?.toLowerCase().includes(q)))
-      .slice(0, 60);
+    const matches = allConnectors.filter((m) => {
+      const info = DATA.cardConnectInfo[m.cardId];
+      if (q && !m.characterName?.toLowerCase().includes(q) && !m.cardSubtitle?.toLowerCase().includes(q)) return false;
+      if (f.shapes.size && !f.shapes.has(connectPatternKey(info.pattern))) return false;
+      if (f.rarities.size && !f.rarities.has(rarityNumber(m.rarity))) return false;
+      return true;
+    });
+    count.textContent = `${matches.length} of ${allConnectors.length} connectors`;
     if (!matches.length) {
       const empty = document.createElement('div');
       empty.className = 'empty-state';
-      empty.textContent = q ? `No connector matching "${query.trim()}".` : 'No connectors found.';
+      empty.textContent = q ? `No connector matching "${query.trim()}"${f.shapes.size || f.rarities.size ? ' with these filters' : ''}.` : 'No connector has these filters.';
       pList.appendChild(empty);
       return;
     }
@@ -1490,7 +1546,7 @@ function openConnectorCardPicker(onPick) {
       item.appendChild(infoDiv);
       const patternWrap = document.createElement('div');
       patternWrap.className = 'pattern-icon-wrap';
-      patternWrap.innerHTML = buildPatternIcon(info.pattern, '--orange');
+      patternWrap.innerHTML = buildPatternIcon(info.pattern, connectorAreaColor(info));
       item.appendChild(patternWrap);
       item.onclick = () => {
         pOverlay.remove();
@@ -1509,6 +1565,103 @@ function openConnectorCardPicker(onPick) {
   input.focus();
 }
 
+/** Shape + Rarity filter bar for the connector picker (looks like the card picker's). */
+function renderConnectorFilterBar(onChange) {
+  const f = state.connectorPickerFilters;
+  const bar = document.createElement('div');
+  bar.className = 'filter-bar';
+
+  // Shape: a dropdown of every distinct pattern, each drawn as its icon (multi-select).
+  const shapeGroup = document.createElement('div');
+  shapeGroup.className = 'filter-group filter-group-dropdown';
+  shapeGroup.innerHTML = '<span class="filter-group-label">Shape</span>';
+  const shapeBtn = document.createElement('button');
+  shapeBtn.type = 'button';
+  shapeBtn.className = 'filter-dropdown-btn';
+  const shapes = connectShapes();
+  const updateShapeBtn = () => {
+    shapeBtn.innerHTML = '';
+    if (!f.shapes.size) {
+      shapeBtn.textContent = 'All shapes';
+      return;
+    }
+    const picked = shapes.filter((sh) => f.shapes.has(sh.key));
+    for (const sh of picked.slice(0, 3)) {
+      const icon = document.createElement('span');
+      icon.className = 'pattern-icon-wrap inline';
+      icon.innerHTML = buildPatternIcon(sh.pattern, '--orange');
+      shapeBtn.appendChild(icon);
+    }
+    if (picked.length > 3) shapeBtn.appendChild(document.createTextNode(` +${picked.length - 3}`));
+  };
+  updateShapeBtn();
+  shapeGroup.appendChild(shapeBtn);
+  const shapePanel = document.createElement('div');
+  shapePanel.className = 'filter-dropdown-panel connect-shape-panel';
+  shapePanel.style.display = 'none';
+  for (const sh of shapes) {
+    const opt = document.createElement('label');
+    opt.className = 'filter-dropdown-option connect-shape-option';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = f.shapes.has(sh.key);
+    cb.onchange = () => {
+      cb.checked ? f.shapes.add(sh.key) : f.shapes.delete(sh.key);
+      updateShapeBtn();
+      onChange();
+    };
+    opt.appendChild(cb);
+    const icon = document.createElement('span');
+    icon.className = 'pattern-icon-wrap inline';
+    icon.innerHTML = buildPatternIcon(sh.pattern, '--orange');
+    opt.appendChild(icon);
+    opt.appendChild(document.createTextNode(`${sh.nodeCount} nodes · ${sh.cards} card${sh.cards === 1 ? '' : 's'}`));
+    shapePanel.appendChild(opt);
+  }
+  shapeGroup.appendChild(shapePanel);
+  shapeBtn.onclick = (e) => {
+    e.stopPropagation();
+    shapePanel.style.display = shapePanel.style.display === 'none' ? 'block' : 'none';
+  };
+  document.addEventListener('click', (e) => {
+    if (!shapeGroup.contains(e.target)) shapePanel.style.display = 'none';
+  });
+  bar.appendChild(shapeGroup);
+
+  const rarityGroup = document.createElement('div');
+  rarityGroup.className = 'filter-group';
+  rarityGroup.innerHTML = '<span class="filter-group-label">Rarity</span>';
+  const rarities = [...new Set(DATA.members.filter((m) => DATA.cardConnectInfo[m.cardId]).map((m) => rarityNumber(m.rarity)))].sort((a, b) => b - a);
+  for (const r of rarities) {
+    const chip = document.createElement('label');
+    chip.className = 'filter-checkbox';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = f.rarities.has(r);
+    cb.onchange = () => {
+      cb.checked ? f.rarities.add(r) : f.rarities.delete(r);
+      onChange();
+    };
+    chip.appendChild(cb);
+    chip.appendChild(document.createTextNode(`${r}★`));
+    rarityGroup.appendChild(chip);
+  }
+  bar.appendChild(rarityGroup);
+
+  const clearBtn = document.createElement('button');
+  clearBtn.type = 'button';
+  clearBtn.className = 'filter-clear-btn';
+  clearBtn.textContent = 'Clear filters';
+  clearBtn.onclick = () => {
+    f.shapes.clear();
+    f.rarities.clear();
+    onChange();
+    bar.replaceWith(renderConnectorFilterBar(onChange));
+  };
+  bar.appendChild(clearBtn);
+  return bar;
+}
+
 /** Opens the Holomem Boards page (the Roster's one boards record). */
 function openHolomemBoards() {
   return openMaterialsPage({
@@ -1517,6 +1670,13 @@ function openHolomemBoards() {
       recompute();
     },
     renderEffects: (container, characterId, opts) => renderBoardEffects(container, characterId, opts),
+    // Patterns to ring on the board: every slot with a connector saved for this holomem.
+    connectorPatterns: (characterId) =>
+      CONNECT_SLOTS.map((slot) => {
+        const setup = slot.type === 'content' ? state.greenYellowConnectSelections[characterId] : state.rosterConnectSlots[characterId]?.[slot.type];
+        const pattern = setup?.connectorCardId ? DATA.cardConnectInfo[setup.connectorCardId]?.pattern : null;
+        return pattern ? { slotType: slot.type, pattern, colorVar: slot.colorVar, label: `${slot.label} connector` } : null;
+      }).filter(Boolean),
   });
 }
 
@@ -3938,7 +4098,7 @@ function computeBoardManagerYellow(song) {
     DATA.cardConnectInfo,
     DATA.byId,
     DATA.cardPotentials,
-    state.connectSelections
+    yellowConnectSelections()
   );
   return {
     percent: permil / 10,

@@ -3549,3 +3549,19 @@ a { color: var(--blue-bright); }
 .ev-ex-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 8px 0 4px; }
 .ev-ex-settarget { margin-left: auto; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--orange-dim); background: transparent; color: var(--orange); font-size: 12px; cursor: pointer; }
 .ev-ex-settarget:disabled { opacity: 0.5; cursor: default; }
+
+/* ---------- Connect effects on Holomem Boards + connector picker filters (2026-12-01) ---------- */
+.connect-slot-label { font-size: 12px; font-weight: 600; color: var(--slot-color, var(--text-dim)); min-width: 98px; }
+.mat-connect-halo { fill: none; stroke: var(--bg); stroke-width: 6; pointer-events: none; }
+.mat-connect-ring {
+  fill: none;
+  stroke: var(--ring-color, var(--orange));
+  stroke-width: 2.5;
+  pointer-events: none;
+  filter: drop-shadow(0 0 3px var(--ring-color, var(--orange)));
+}
+.mat-connect-ring.locked { stroke-dasharray: 3.5 3; filter: none; opacity: 0.85; }
+.connect-shape-panel { min-width: 200px; }
+.connect-shape-option { gap: 10px; }
+.connect-shape-option .pattern-icon-wrap { min-width: 40px; justify-content: center; }
+.filter-dropdown-btn .pattern-icon-wrap.inline { margin-right: 4px; vertical-align: middle; }

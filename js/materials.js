@@ -54,6 +54,35 @@ export function getCharacterBoard(boardMaterials, characterId) {
   return { characterId, name: ch.name, model: ch.model, nodes, byId, byPos };
 }
 
+/** Which board area each connect slot sits in ('center' is the board's middle, no slot node). */
+export const CONNECT_SLOT_AREAS = { leader: 'red', member: 'blue', content: 'yellow', center: null };
+
+/**
+ * Where a connect slot's pattern lands on a holomem's real layout (2026-12-01).
+ * slotType: 'leader' (Red) | 'member' (Blue) | 'content' (Yellow) | 'center'. The pattern's offsets
+ * are added to the slot's own position (the connector node of that area; Center = 0,0), the same
+ * anchoring the engine uses. Returns { slotNode (null for Center), slotUnlocked, cells: [{x, y, node}] }
+ * - node is the board node at that cell (any area) or null for empty space; or null when the
+ * holomem's layout has no such slot.
+ */
+export function connectorPatternCells(board, slotType, pattern, unlockedIds) {
+  const unlocked = unlockedIds instanceof Set ? unlockedIds : new Set(unlockedIds || []);
+  const area = CONNECT_SLOT_AREAS[slotType];
+  let slotNode = null;
+  let anchor = { x: 0, y: 0 };
+  if (area) {
+    slotNode = board.nodes.find((n) => n.kind === 'connector' && n.area === area) || null;
+    if (!slotNode) return null;
+    anchor = { x: slotNode.x, y: slotNode.y };
+  }
+  const cells = (pattern || []).map((o) => {
+    const x = anchor.x + (o.x || 0);
+    const y = anchor.y + (o.y || 0);
+    return { x, y, node: board.byPos.get(posKey(x, y)) || null };
+  });
+  return { slotNode, slotUnlocked: !slotNode || unlocked.has(slotNode.id), cells };
+}
+
 /** Adds up costs: { cost: {itemId: qty}, points } for the given nodes. */
 export function sumCost(nodes) {
   const cost = {};
@@ -270,8 +299,11 @@ export function sortCharacters(chars, mode, boardMaterials, account) {
 
 /** Normalises a stored/imported account object; drops ids that aren't real
  *  nodes of that holomem's layout. */
+/** Connect slots kept in the record's `connectSlots` (Yellow's own slot lives in `connectors`). */
+export const CONNECT_SLOT_TYPES = ['leader', 'member', 'center'];
+
 export function normalizeAccount(raw, boardMaterials) {
-  const account = { version: 1, boards: {}, held: {}, connectors: {}, updatedAt: null };
+  const account = { version: 1, boards: {}, held: {}, connectors: {}, connectSlots: {}, updatedAt: null };
   if (!raw || typeof raw !== 'object') return account;
   for (const [characterId, ids] of Object.entries(raw.boards || {})) {
     const board = getCharacterBoard(boardMaterials, characterId);
@@ -288,6 +320,20 @@ export function normalizeAccount(raw, boardMaterials) {
   for (const [characterId, sel] of Object.entries(raw.connectors || {})) {
     if (!boardMaterials.characters?.[characterId] || !sel || typeof sel !== 'object' || typeof sel.connectorCardId !== 'string') continue;
     account.connectors[characterId] = { connectorCardId: sel.connectorCardId, connectorBloom: Math.max(0, Math.min(5, Math.floor(Number(sel.connectorBloom) || 0))) };
+  }
+  // The other connect slots (added 2026-12-01): the player's real in-game Red (leader), Blue (member)
+  // and Center connectors - characterId -> { leader?, member?, center?: {connectorCardId, connectorBloom} }.
+  // Yellow's own slot stays in `connectors` above, so older records and backups keep working.
+  // Teams copy these with "Sync Red/Blue from Holomem Boards"; older code just drops the field.
+  for (const [characterId, slots] of Object.entries(raw.connectSlots || {})) {
+    if (!boardMaterials.characters?.[characterId] || !slots || typeof slots !== 'object') continue;
+    const kept = {};
+    for (const slotType of CONNECT_SLOT_TYPES) {
+      const sel = slots[slotType];
+      if (!sel || typeof sel !== 'object' || typeof sel.connectorCardId !== 'string') continue;
+      kept[slotType] = { connectorCardId: sel.connectorCardId, connectorBloom: Math.max(0, Math.min(5, Math.floor(Number(sel.connectorBloom) || 0))) };
+    }
+    if (Object.keys(kept).length) account.connectSlots[characterId] = kept;
   }
   account.updatedAt = raw.updatedAt || null;
   return account;
@@ -405,7 +451,9 @@ export function readTrackerAccount(boardMaterials, storage = localStorage) {
 export function trackerCharacterIds() {
   try {
     const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
-    return new Set(Object.entries(raw?.boards || {}).filter(([, ids]) => Array.isArray(ids) && ids.length).map(([id]) => id));
+    const ids = Object.entries(raw?.boards || {}).filter(([, ids]) => Array.isArray(ids) && ids.length).map(([id]) => id);
+    // Holomems with only connectors entered count too - the Sync buttons copy those (2026-12-01).
+    return new Set([...ids, ...Object.keys(raw?.connectSlots || {})]);
   } catch {
     return new Set();
   }

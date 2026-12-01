@@ -2,6 +2,16 @@
  "version": 1,
  "entries": [
   {
+   "id": "2026-12-01-connect-effects",
+   "date": "2026-12-01",
+   "title": "Connect effects on Holomem Boards",
+   "items": [
+    "<a href=\"#boards\">Holomem Boards</a>: enter the connector card and its Bloom for all four connect slots (Red, Blue, Center and Yellow). The board rings every node each connector boosts (dashed = not unlocked yet), and each slot says how many of her nodes it boosts.",
+    "<b>Sync Red/Blue from Holomem Boards</b> now also copies the Red, Blue and Center connectors into your team. Holomems with no connectors entered keep the team's own.",
+    "The connector picker has <b>Shape</b> (every pattern, drawn as icons) and <b>Rarity</b> filters, and now lists all 159 connectors."
+   ]
+  },
+  {
    "id": "2026-12-01-song-picker",
    "date": "2026-12-01",
    "title": "Song picker filters",
