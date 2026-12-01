@@ -2,6 +2,15 @@
  "version": 1,
  "entries": [
   {
+   "id": "2026-12-01-song-picker",
+   "date": "2026-12-01",
+   "title": "Song picker filters",
+   "items": [
+    "The song picker has filters: <b>Event songs</b> (the event's own new songs, tagged in the list) and <b>Highlight</b> (songs Highlight can pick) for the event chosen in the Events tab, <b>Leader sings</b>, <b>Solo / Unit / Group</b> and <b>Original / Cover</b>. Each song now shows its singers, and you can search by singer name.",
+    "Picking a unit member who already has a card in your unit now asks to swap her card in her own slot, like the game."
+   ]
+  },
+  {
    "id": "2026-12-01-multi-bug",
    "date": "2026-12-01",
    "title": "Multi-live bug notice",

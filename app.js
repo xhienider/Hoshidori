@@ -363,6 +363,14 @@ const state = {
     mainStats: new Set(), // 'performance' | 'technique' | 'sense' (highest permil); empty = no filter
     eventHolomems: false, // only cards of the Event Points panel's event holomems (banner cards first)
   },
+  // Song picker filters (2026-12-01). Kept for the session like pickerFilters. Within a group any
+  // ticked option matches (OR); groups combine with AND.
+  songPickerFilters: {
+    event: new Set(), // 'event' (the event's own songs) | 'highlight' (songs Highlight can pick)
+    leaderSings: false, // the current leader is a credited singer (her singer-only Red nodes count)
+    singerTypes: new Set(), // 'solo' | 'group' (Unit) | 'all' (all of hololive)
+    categories: new Set(), // 'original' | 'cover'
+  },
   mobileAccordionExpanded: new Set(['leader']), // which slot keys are open on mobile
   manualMemoryBonusPercent: 0, // "Unit Stats X%" from the Memory Stand screen - % of Member Parameter only
   manualPowerUpBonusPercent: 0, // "Upgrade Bonus X%" from the Member training screen - % of (Member Parameter + Outfit Skill + Passive Skill + Memory Bonus)
@@ -1606,6 +1614,40 @@ function openGreenBonusCalculator(currentRedBonus, currentBlueBonus, onCalculate
   input.focus();
 }
 
+/**
+ * Adds a picker's filter bar to `box`, plus a "Filters (N)" button that only shows on phones
+ * (CSS, max-width 700px): there the bar is folded away until the button is tapped, so the list
+ * keeps most of the screen (owner's request, 2026-12-01). Desktop always shows the bar.
+ * buildBar(onChange) renders the bar; refresh() re-renders the list; activeCount() counts ticked
+ * filters for the button. Returns nothing - every filter change goes through the wrapped onChange.
+ */
+function addPickerFilters(box, buildBar, refresh, activeCount) {
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'picker-filter-toggle';
+  const wrap = document.createElement('div');
+  wrap.className = 'picker-filters';
+  const update = () => {
+    const n = activeCount();
+    const open = box.classList.contains('filters-open');
+    toggle.innerHTML = `Filters${n ? ` <span class="picker-filter-count">${n}</span>` : ''} <span class="picker-filter-caret">${open ? '\u25b4' : '\u25be'}</span>`;
+    toggle.setAttribute('aria-expanded', String(open));
+  };
+  toggle.onclick = () => {
+    box.classList.toggle('filters-open');
+    update();
+  };
+  wrap.appendChild(
+    buildBar(() => {
+      refresh();
+      update();
+    })
+  );
+  update();
+  box.appendChild(toggle);
+  box.appendChild(wrap);
+}
+
 function openPicker(slotState, isLeader) {
   const overlay = document.createElement('div');
   overlay.className = 'picker-overlay';
@@ -1620,7 +1662,10 @@ function openPicker(slotState, isLeader) {
   searchWrap.appendChild(input);
   box.appendChild(searchWrap);
 
-  box.appendChild(renderFilterBar(() => renderList(input.value)));
+  addPickerFilters(box, (onChange) => renderFilterBar(onChange), () => renderList(input.value), () => {
+    const f = state.pickerFilters;
+    return f.types.size + f.rarities.size + f.generations.size + f.mainStats.size + (f.eventHolomems ? 1 : 0);
+  });
 
   const list = document.createElement('div');
   list.className = 'picker-list';
@@ -2022,6 +2067,8 @@ function makeHowNote(text) {
   return details;
 }
 
+const SONG_SINGER_TYPE_LABELS = { solo: 'Solo', group: 'Unit', all: 'Group' };
+
 function openSongPicker(onPicked = null) {
   const overlay = document.createElement('div');
   overlay.className = 'picker-overlay';
@@ -2032,9 +2079,18 @@ function openSongPicker(onPicked = null) {
   const searchWrap = document.createElement('div');
   searchWrap.className = 'picker-search';
   const input = document.createElement('input');
-  input.placeholder = 'Search for a song\u2026';
+  input.placeholder = 'Search for a song or singer…';
   searchWrap.appendChild(input);
   box.appendChild(searchWrap);
+
+  addPickerFilters(box, (onChange) => renderSongFilterBar(onChange), () => renderList(input.value), () => {
+    const f = state.songPickerFilters;
+    return f.event.size + (f.leaderSings ? 1 : 0) + f.singerTypes.size + f.categories.size;
+  });
+
+  const count = document.createElement('div');
+  count.className = 'song-picker-count';
+  box.appendChild(count);
 
   const list = document.createElement('div');
   list.className = 'picker-list';
@@ -2046,10 +2102,36 @@ function openSongPicker(onPicked = null) {
   close.onclick = () => overlay.remove();
   box.appendChild(close);
 
+  const nameById = new Map(DATA.members.map((m) => [m.characterId, m.characterName]));
+
   function renderList(query) {
     list.innerHTML = '';
     const q = query.trim().toLowerCase();
-    const matches = DATA.songs.filter((s) => !q || s.title?.toLowerCase().includes(q)).slice(0, 80);
+    const f = state.songPickerFilters;
+    const ev = currentPanelEvent();
+    const eventSongs = new Set(ev?.songIds || []);
+    const highlightHolomems = ev?.highlightHolomemIds || [];
+    const leaderCard = state.leader.cardId ? DATA.byId[state.leader.cardId] : null;
+    const leaderId = leaderCard?.characterId || null;
+    const singerNames = (s) => (s.characterIds || []).map((id) => nameById.get(id)).filter(Boolean);
+
+    const matches = DATA.songs.filter((s) => {
+      const singers = s.characterIds || [];
+      if (q && !s.title?.toLowerCase().includes(q) && !singerNames(s).some((n) => n.toLowerCase().includes(q))) return false;
+      if (f.event.size) {
+        const isEvent = eventSongs.has(s.id);
+        const isHighlight = highlightHolomems.some((id) => singers.includes(id));
+        if (!((f.event.has('event') && isEvent) || (f.event.has('highlight') && isHighlight))) return false;
+      }
+      if (f.leaderSings && !(leaderId && singers.includes(leaderId))) return false;
+      if (f.singerTypes.size && !f.singerTypes.has(s.musicSingerType)) return false;
+      if (f.categories.size && !f.categories.has(s.musicCategory)) return false;
+      return true;
+    });
+    // The event's own songs first when filtering on them; otherwise the data order.
+    if (f.event.has('event')) matches.sort((a, b) => eventSongs.has(b.id) - eventSongs.has(a.id));
+
+    count.textContent = `${matches.length} of ${DATA.songs.length} songs`;
 
     if (!matches.length) {
       const empty = document.createElement('div');
@@ -2068,19 +2150,41 @@ function openSongPicker(onPicked = null) {
       badge.style.width = '26px';
       badge.style.height = '26px';
       badge.style.fontSize = '11px';
-      badge.textContent = '\u266a';
+      badge.textContent = '♪';
       item.appendChild(badge);
 
       const info = document.createElement('div');
       const name = document.createElement('div');
       name.className = 'picker-item-name';
       name.textContent = s.title;
+      if (eventSongs.has(s.id)) {
+        const tag = document.createElement('span');
+        tag.className = 'event-banner-badge';
+        tag.title = `One of ${ev.event.name}’s own songs`;
+        tag.textContent = 'Event song';
+        name.appendChild(document.createTextNode(' '));
+        name.appendChild(tag);
+      }
       info.appendChild(name);
       const sub = document.createElement('div');
       sub.className = 'picker-item-sub';
       const secs = s.playingSeconds || 0;
-      sub.textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+      const singers = s.musicSingerType === 'all' ? 'all of hololive' : singerNames(s).join(', ');
+      sub.textContent = [
+        `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`,
+        SONG_SINGER_TYPE_LABELS[s.musicSingerType] || s.musicSingerType,
+        s.musicCategory === 'cover' ? 'Cover' : s.musicCategory === 'original' ? 'Original' : null,
+        singers,
+      ]
+        .filter(Boolean)
+        .join(' · ');
       info.appendChild(sub);
+      if (leaderCard && (s.characterIds || []).includes(leaderId)) {
+        const sings = document.createElement('div');
+        sings.className = 'picker-item-sub song-picker-sings';
+        sings.textContent = `✓ ${leaderCard.shortName} sings this`;
+        info.appendChild(sings);
+      }
       item.appendChild(info);
 
       item.onclick = () => {
@@ -2094,6 +2198,8 @@ function openSongPicker(onPicked = null) {
 
   input.addEventListener('input', () => renderList(input.value));
   renderList('');
+  // events.json loads with the Event Points panel - refresh once it's there (Event filters, tags).
+  loadEvents().then(() => overlay.isConnected && renderList(input.value));
 
   overlay.appendChild(box);
   overlay.addEventListener('click', (e) => {
@@ -2101,6 +2207,99 @@ function openSongPicker(onPicked = null) {
   });
   document.body.appendChild(overlay);
   input.focus();
+}
+
+/** Filter bar for the song picker (same look as the card picker's). Reads and writes
+ *  state.songPickerFilters and calls onChange whenever a filter changes. */
+function renderSongFilterBar(onChange) {
+  const f = state.songPickerFilters;
+  const bar = document.createElement('div');
+  bar.className = 'filter-bar';
+
+  const chip = (group, label, checked, onToggle) => {
+    const el = document.createElement('label');
+    el.className = 'filter-checkbox';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = checked;
+    cb.onchange = () => {
+      onToggle(cb.checked);
+      onChange();
+    };
+    el.appendChild(cb);
+    el.appendChild(document.createTextNode(label));
+    group.appendChild(el);
+    return { el, cb };
+  };
+  const toggleIn = (set, key) => (on) => (on ? set.add(key) : set.delete(key));
+  const newGroup = (label) => {
+    const g = document.createElement('div');
+    g.className = 'filter-group';
+    g.innerHTML = `<span class="filter-group-label">${label}</span>`;
+    bar.appendChild(g);
+    return g;
+  };
+
+  // Event: the event picked in the Event Points panel (same as the card picker's Event Holomems).
+  const eventGroup = newGroup('Event');
+  const eventChip = chip(eventGroup, 'Event songs', f.event.has('event'), toggleIn(f.event, 'event'));
+  const highlightChip = chip(eventGroup, 'Highlight', f.event.has('highlight'), toggleIn(f.event, 'highlight'));
+  const fillEventChips = () => {
+    const ev = currentPanelEvent();
+    for (const c of [eventChip, highlightChip]) {
+      c.cb.disabled = !ev;
+      c.el.classList.toggle('is-disabled', !ev);
+    }
+    if (!ev) {
+      eventChip.el.title = highlightChip.el.title = 'No event is running or announced right now.';
+      return;
+    }
+    const names = (ids) => resolveSingerNames(ids);
+    const when = ev.status === 'upcoming' ? ` (starts ${ev.event.start})` : '';
+    eventChip.el.title = ev.songIds.length
+      ? `${ev.event.name}${when}: its own ${ev.songIds.length} song${ev.songIds.length === 1 ? '' : 's'}. Change the event in the Event Points panel.`
+      : `${ev.event.name}${when}: its songs aren’t in the game data yet.`;
+    highlightChip.el.title = `Songs Highlight can pick in ${ev.event.name}: any song sung by ${names(ev.highlightHolomemIds) || 'the event holomems'}${
+      ev.event.type === 'spotlight' ? ' (the chapter picked in the Event Points panel)' : ''
+    }.`;
+  };
+  fillEventChips();
+  loadEvents().then(fillEventChips);
+
+  // Leader: the current leader is one of the credited singers.
+  const leaderGroup = newGroup('Leader');
+  const leaderCard = state.leader.cardId ? DATA.byId[state.leader.cardId] : null;
+  const leaderChip = chip(leaderGroup, leaderCard ? `${leaderCard.shortName} sings` : 'Leader sings', f.leaderSings, (on) => (f.leaderSings = on));
+  leaderChip.el.title = leaderCard
+    ? `Songs ${leaderCard.characterName} sings in, so her singer-only Red board nodes count.`
+    : 'Choose a leader first.';
+  leaderChip.cb.disabled = !leaderCard;
+  leaderChip.el.classList.toggle('is-disabled', !leaderCard);
+
+  const typeGroup = newGroup('Singers');
+  for (const [key, label] of Object.entries(SONG_SINGER_TYPE_LABELS)) {
+    const c = chip(typeGroup, label, f.singerTypes.has(key), toggleIn(f.singerTypes, key));
+    c.el.title = { solo: 'One holomem’s song', group: 'A unit song: several credited holomems', all: 'Sung by all of hololive' }[key];
+  }
+
+  const catGroup = newGroup('Song');
+  chip(catGroup, 'Original', f.categories.has('original'), toggleIn(f.categories, 'original'));
+  chip(catGroup, 'Cover', f.categories.has('cover'), toggleIn(f.categories, 'cover'));
+
+  const clearBtn = document.createElement('button');
+  clearBtn.type = 'button';
+  clearBtn.className = 'filter-clear-btn';
+  clearBtn.textContent = 'Clear filters';
+  clearBtn.onclick = () => {
+    f.event.clear();
+    f.leaderSings = false;
+    f.singerTypes.clear();
+    f.categories.clear();
+    onChange();
+    bar.replaceWith(renderSongFilterBar(onChange));
+  };
+  bar.appendChild(clearBtn);
+  return bar;
 }
 
 // ---------------------------------------------------------------------------

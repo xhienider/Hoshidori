@@ -120,8 +120,10 @@ function todayIso() {
  * The event the Event Points panel is showing (the player's pick, else the first running /
  * upcoming one) - shared with the Builder's "Event Holomems" picker filter so both always
  * agree. Returns null until data/events.json has loaded (call loadEvents() and retry) or when
- * no event is running or announced. {event, status, holomemIds, bannerCards}; holomemIds =
- * every event holomem (all Spotlight chapters, or every banner card holomem otherwise).
+ * no event is running or announced. {event, status, holomemIds, bannerCards, songIds,
+ * highlightHolomemIds}; holomemIds = every event holomem (all Spotlight chapters, or every banner
+ * card holomem otherwise); songIds = the event's own songs; highlightHolomemIds = whose songs
+ * Highlight can pick (the panel's chosen Spotlight chapter, else every event holomem).
  */
 /** Shows the multi-live board-node bug notice in the panel (see multiBugNote in renderEventPanel). */
 const MULTI_NODE_BUG_NOTICE = true;
@@ -132,7 +134,18 @@ export function currentPanelEvent() {
   if (!choices.length) return null;
   const s = readSettings();
   const chosen = choices.find((c) => c.event.id === s.eventId) || choices[0];
-  return { ...chosen, holomemIds: chosen.event.holomems || [], bannerCards: chosen.event.bannerCards || [] };
+  // Highlight holomems = the panel's bonusHolomems: the picked Spotlight chapter's holomem (default
+  // the last chapter), or every event holomem for Point Rally / Score Challenge.
+  const holomems = chosen.event.holomems || [];
+  const isSpotlight = chosen.event.type === 'spotlight';
+  const chapterHolomem = holomems.includes(s.holomemId) ? s.holomemId : holomems[holomems.length - 1] || null;
+  return {
+    ...chosen,
+    holomemIds: holomems,
+    bannerCards: chosen.event.bannerCards || [],
+    songIds: chosen.event.songIds || [], // the event's own songs (song picker's Event filter)
+    highlightHolomemIds: isSpotlight ? (chapterHolomem ? [chapterHolomem] : []) : holomems,
+  };
 }
 export { loadEvents };
 

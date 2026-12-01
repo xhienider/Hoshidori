@@ -27,6 +27,13 @@ This only ADDS songs whose id is present in the new datamine's Music.json
 but absent from the old one (or absent from music.json, whichever check
 you point --music-json at) - it never modifies or removes existing entries.
 
+BACKFILL MODE (no charts or holodori-scores needed):
+    python add_new_songs.py --new-datamine /path/to/holodori-db-eng-diff-main \
+        --music-json ../data/music.json --backfill-category
+fills in `musicCategory` ("original" | "cover", from Music.json categoryType) on existing entries
+that don't have it yet. Added 2026-12-01 for the song picker's Original / Cover filters; new songs
+get the field automatically.
+
 WHAT THIS DOES NOT DO: fetch/verify the .sus chart files themselves - you
 need EVERY difficulty's .sus file (easy/normal/hard/expert) for each new
 song already downloaded into --sus-dir, named chart_{songId}_{difficulty}.sus
@@ -51,15 +58,27 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 # --- external deps -----------------------------------------------------
+# Only the chart steps need these; --backfill-category runs without them.
 try:
     from holodori.scores import load_sus
     from holodori.scores.metadata import _timeline
-except ImportError:
-    print("ERROR: holodori-scores package not importable. See module docstring.", file=sys.stderr)
-    raise
 
-sys.path.insert(0, str(Path(__file__).parent))
-from sus_nps_analyzer import analyze_sus, compute_total_chart_weight  # noqa: E402
+    sys.path.insert(0, str(Path(__file__).parent))
+    from sus_nps_analyzer import analyze_sus, compute_total_chart_weight  # noqa: E402
+    CHART_DEPS_ERROR = None
+except ImportError as e:  # reported when a chart step is actually needed
+    CHART_DEPS_ERROR = e
+
+
+def require_chart_deps():
+    if CHART_DEPS_ERROR is not None:
+        print("ERROR: holodori-scores package not importable. See module docstring.", file=sys.stderr)
+        raise CHART_DEPS_ERROR
+
+
+def music_category(m: dict) -> str:
+    """Music.json categoryType -> "original" | "cover" ("main 14": 180 originals, 65 covers)."""
+    return m["categoryType"].split("_")[-1].lower()
 
 TYPE_CODE_MAP = {
     "tap": "T",
@@ -166,18 +185,44 @@ def build_music_entry(song_id: str, new_datamine: Path, sus_dir: Path) -> dict:
         # Yellow-board Score Bonus matches on this (see unitEngine.js) - was
         # previously omitted here and had to be hand-added (caught 2026-09 on m0525).
         "musicSingerType": m["musicSingerType"].split("_")[-1].lower(),
+        # Original / Cover filters in the song picker (added 2026-12-01).
+        "musicCategory": music_category(m),
     }
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--old-datamine", type=Path, required=True)
+    p.add_argument("--old-datamine", type=Path)
     p.add_argument("--new-datamine", type=Path, required=True)
-    p.add_argument("--sus-dir", type=Path, required=True, help="Dir containing chart_{songId}_{difficulty}.sus for every new song")
+    p.add_argument("--sus-dir", type=Path, help="Dir containing chart_{songId}_{difficulty}.sus for every new song")
     p.add_argument("--music-json", type=Path, required=True)
-    p.add_argument("--note-density-dir", type=Path, required=True)
+    p.add_argument("--note-density-dir", type=Path)
     p.add_argument("--dry-run", action="store_true", help="Print what would change without writing files")
+    p.add_argument("--backfill-category", action="store_true", help="Only fill in musicCategory on existing entries (see docstring)")
     args = p.parse_args()
+
+    if args.backfill_category:
+        by_id = {x["data"]["id"]: x["data"] for x in load_json(args.new_datamine / "Music.json")}
+        music = load_json(args.music_json)
+        filled = missing = 0
+        for entry in music:
+            if "musicCategory" in entry:
+                continue
+            if entry["id"] not in by_id:
+                missing += 1
+                print(f"  {entry['id']} not in the datamine - left without musicCategory")
+                continue
+            entry["musicCategory"] = music_category(by_id[entry["id"]])
+            filled += 1
+        print(f"musicCategory filled on {filled} song(s); {missing} not found.")
+        if not args.dry_run and filled:
+            with open(args.music_json, "w", encoding="utf-8") as f:
+                json.dump(music, f, ensure_ascii=False)
+        return
+
+    if not (args.old_datamine and args.sus_dir and args.note_density_dir):
+        p.error("--old-datamine, --sus-dir and --note-density-dir are required unless --backfill-category")
+    require_chart_deps()
 
     new_song_ids = find_new_song_ids(args.old_datamine, args.new_datamine)
     if not new_song_ids:
