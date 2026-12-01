@@ -418,6 +418,9 @@ function renderSlot(key, slotState, isLeader) {
 
   wrap.className = 'slot' + (isLeader ? ' leader-slot' : '') + (card ? ' filled' : ' empty');
   wrap.innerHTML = '';
+  // Unit member slots (not the leader) are drop targets for drag-to-reorder;
+  // filled ones can also be dragged (enableSlotDrag below).
+  if (!isLeader) wrap.dataset.unitIndex = String(key);
 
   const name = document.createElement('div');
   name.className = 'slot-name';
@@ -565,12 +568,179 @@ function renderSlot(key, slotState, isLeader) {
     swapRow.appendChild(rightBtn);
 
     wrap.appendChild(swapRow);
+    enableSlotDrag(wrap, key);
   }
 
   wrap.addEventListener('click', () => openPicker(slotState, isLeader));
 
   return wrap;
 }
+
+// ---------------------------------------------------------------------------
+// Drag to reorder unit members (2026-12-01). Dropping a member on another unit
+// slot swaps the two, exactly like the arrow buttons (which stay as a fallback).
+// - Mouse / pen: the drag starts once the pointer has moved a few px, so a plain
+//   click still opens the card picker.
+// - Touch: press and hold first (SLOT_DRAG_HOLD_MS without moving), so swiping
+//   the phone carousel still scrolls it.
+// - Inputs and buttons inside a slot never start a drag; the leader slot is
+//   neither draggable nor a target (it has no data-unit-index).
+// ---------------------------------------------------------------------------
+const SLOT_DRAG_THRESHOLD_PX = 6;
+const SLOT_DRAG_HOLD_MS = 350;
+const SLOT_DRAG_EDGE_PX = 48; // auto-scroll the carousel when dragging near its edge
+let slotDrag = null;
+let suppressSlotClick = false;
+
+function enableSlotDrag(wrap, index) {
+  wrap.addEventListener('pointerdown', (e) => {
+    if (slotDrag || e.button !== 0 || !e.isPrimary) return;
+    if (e.target.closest('input, button, select, textarea, a')) return;
+    const touch = e.pointerType === 'touch';
+    slotDrag = { wrap, index, pointerId: e.pointerId, touch, startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY, active: false, target: null, holdTimer: null, raf: null };
+    if (touch) {
+      slotDrag.holdTimer = setTimeout(() => {
+        if (slotDrag && slotDrag.wrap === wrap) startSlotDrag();
+      }, SLOT_DRAG_HOLD_MS);
+    }
+    document.addEventListener('pointermove', onSlotDragMove);
+    document.addEventListener('pointerup', onSlotDragEnd);
+    document.addEventListener('pointercancel', onSlotDragCancel);
+    document.addEventListener('keydown', onSlotDragKey);
+    document.addEventListener('touchmove', onSlotDragTouchMove, { passive: false });
+  });
+  // A long press on phones would otherwise open the image/context menu.
+  wrap.addEventListener('contextmenu', (e) => {
+    if (slotDrag && slotDrag.wrap === wrap) e.preventDefault();
+  });
+}
+
+function startSlotDrag() {
+  const d = slotDrag;
+  clearTimeout(d.holdTimer);
+  d.active = true;
+  try {
+    d.wrap.setPointerCapture(d.pointerId);
+  } catch {
+    /* pointer already gone */
+  }
+  d.wrap.classList.add('slot-dragging');
+  selectionRowEl.classList.add('slot-drag-active');
+  if (d.touch && navigator.vibrate) navigator.vibrate(15);
+  positionSlotDrag();
+  const tick = () => {
+    if (!slotDrag || !slotDrag.active) return;
+    autoScrollSlotRow();
+    slotDrag.raf = requestAnimationFrame(tick);
+  };
+  d.raf = requestAnimationFrame(tick);
+}
+
+function onSlotDragMove(e) {
+  const d = slotDrag;
+  if (!d || e.pointerId !== d.pointerId) return;
+  d.x = e.clientX;
+  d.y = e.clientY;
+  const moved = Math.hypot(d.x - d.startX, d.y - d.startY);
+  if (!d.active) {
+    if (d.touch) {
+      if (moved > SLOT_DRAG_THRESHOLD_PX * 2) endSlotDrag(false); // a swipe, not a hold: let it scroll
+      return;
+    }
+    if (moved < SLOT_DRAG_THRESHOLD_PX) return;
+    startSlotDrag();
+  }
+  e.preventDefault();
+  positionSlotDrag();
+}
+
+/** Once a touch drag is active, stop the browser from scrolling the page/carousel. */
+function onSlotDragTouchMove(e) {
+  if (slotDrag && slotDrag.active && e.cancelable) e.preventDefault();
+}
+
+function positionSlotDrag() {
+  const d = slotDrag;
+  d.wrap.style.transform = `translate(${d.x - d.startX}px, ${d.y - d.startY}px)`;
+  // The dragged slot has pointer-events: none (CSS), so this finds what is under it.
+  const under = document.elementFromPoint(d.x, d.y)?.closest('.slot[data-unit-index]') || null;
+  const target = under && under !== d.wrap && selectionRowEl.contains(under) ? under : null;
+  if (target !== d.target) {
+    d.target?.classList.remove('slot-drop-target');
+    target?.classList.add('slot-drop-target');
+    d.target = target;
+  }
+}
+
+function autoScrollSlotRow() {
+  const row = selectionRowEl;
+  if (row.scrollWidth <= row.clientWidth) return;
+  const r = row.getBoundingClientRect();
+  const x = slotDrag.x;
+  let dx = 0;
+  if (x < r.left + SLOT_DRAG_EDGE_PX) dx = -8;
+  else if (x > r.right - SLOT_DRAG_EDGE_PX) dx = 8;
+  if (!dx) return;
+  const before = row.scrollLeft;
+  row.scrollLeft += dx;
+  // Keep the dragged card under the finger while the row scrolls beneath it.
+  slotDrag.startX -= row.scrollLeft - before;
+  positionSlotDrag();
+}
+
+function onSlotDragEnd(e) {
+  if (!slotDrag || e.pointerId !== slotDrag.pointerId) return;
+  endSlotDrag(slotDrag.active);
+}
+
+function onSlotDragCancel(e) {
+  if (!slotDrag || e.pointerId !== slotDrag.pointerId) return;
+  endSlotDrag(false);
+}
+
+function onSlotDragKey(e) {
+  if (e.key === 'Escape' && slotDrag) endSlotDrag(false);
+}
+
+function endSlotDrag(drop) {
+  const d = slotDrag;
+  slotDrag = null;
+  clearTimeout(d.holdTimer);
+  if (d.raf) cancelAnimationFrame(d.raf);
+  document.removeEventListener('pointermove', onSlotDragMove);
+  document.removeEventListener('pointerup', onSlotDragEnd);
+  document.removeEventListener('pointercancel', onSlotDragCancel);
+  document.removeEventListener('keydown', onSlotDragKey);
+  document.removeEventListener('touchmove', onSlotDragTouchMove, { passive: false });
+  selectionRowEl.classList.remove('slot-drag-active');
+  d.target?.classList.remove('slot-drop-target');
+  d.wrap.classList.remove('slot-dragging');
+  d.wrap.style.transform = '';
+  if (!d.active) return;
+  // The pointerup of a drag is followed by a click on the slot: don't open the picker.
+  suppressSlotClick = true;
+  setTimeout(() => (suppressSlotClick = false), 0);
+  if (!drop || !d.target) return;
+  const to = Number(d.target.dataset.unitIndex);
+  const from = d.index;
+  if (!Number.isInteger(to) || to === from) return;
+  [state.unit[from], state.unit[to]] = [state.unit[to], state.unit[from]];
+  renderSelectionRow();
+  recompute();
+}
+
+// Swallows the click that follows a finished drag (capture phase, before the slot's own handler).
+document.addEventListener(
+  'click',
+  (e) => {
+    if (suppressSlotClick) {
+      suppressSlotClick = false;
+      e.stopPropagation();
+      e.preventDefault();
+    }
+  },
+  true
+);
 
 function clamp(v, lo, hi) {
   if (Number.isNaN(v)) return lo;

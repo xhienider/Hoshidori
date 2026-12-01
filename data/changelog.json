@@ -2,6 +2,15 @@
  "version": 1,
  "entries": [
   {
+   "id": "2026-12-01-drag-faq",
+   "date": "2026-12-01",
+   "title": "Drag to reorder, FAQ updates",
+   "items": [
+    "Team Builder: drag a unit member onto another slot to swap them. On a phone, press and hold the card first. The arrow buttons still work.",
+    "FAQ: the <a href=\"#faq-breakpoints\">breakpoints</a>, <a href=\"#faq-board-setups\">board setups</a> and <a href=\"#faq-board-nodes\">board node types</a> answers now include Red's new 3★ Activation Rate node. The leader templates with a full Red board need one more Holomem Rank (Event Leader 33, Non-Event Leader 27), and the node itself is worth about +2.9% song score for 6 board points."
+   ]
+  },
+  {
    "id": "2026-11-30-exchange",
    "date": "2026-11-30",
    "title": "Event exchange planner",

@@ -471,6 +471,25 @@ a { color: var(--blue-bright); }
 .slot-swap-btn:hover:not(:disabled) { border-color: var(--orange-dim); color: var(--orange); }
 .slot-swap-btn:disabled { opacity: 0.3; cursor: default; }
 
+/* Drag to reorder unit members (app.js enableSlotDrag). */
+.slot[data-unit-index] { -webkit-touch-callout: none; }
+.slot-drag-active, .slot-drag-active * { user-select: none; -webkit-user-select: none; cursor: grabbing; }
+.slot.slot-dragging {
+  position: relative;
+  z-index: 50;
+  pointer-events: none;
+  opacity: 0.8;
+  transition: none;
+  border-color: var(--orange);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+}
+.slot.slot-drop-target {
+  border-color: var(--orange);
+  border-style: dashed;
+  background: #262a3a;
+  box-shadow: inset 0 0 0 1px var(--orange);
+}
+
 .mini-input {
   width: 44px;
   background: var(--bg);
