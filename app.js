@@ -1632,6 +1632,47 @@ function openPicker(slotState, isLeader) {
   close.onclick = () => overlay.remove();
   box.appendChild(close);
 
+  // A unit can't hold two cards of the same holomem (2026-12-01): when picking a unit member, cards
+  // of holomems already in ANOTHER unit slot are marked "In unit". Picking one asks, like the game,
+  // whether to swap it in for her card in that slot (that slot changes; this one doesn't). Her other
+  // cards stay directly pickable in her own slot. The leader isn't limited.
+  const takenBy = new Map(); // characterId -> index in state.unit
+  if (!isLeader) {
+    state.unit.forEach((u, i) => {
+      const c = u !== slotState && u.cardId ? DATA.byId[u.cardId] : null;
+      if (c) takenBy.set(c.characterId, i);
+    });
+  }
+
+  /** In-picker confirmation for a holomem who is already in another unit slot. */
+  function confirmSwap(m, otherIndex) {
+    box.querySelector('.picker-confirm')?.remove();
+    const other = state.unit[otherIndex];
+    const current = DATA.byId[other.cardId];
+    const sameCard = current.cardId === m.cardId;
+    const cardText = (c) => `<b>${escapeHtml(c.characterName)}</b> ${rarityLabel(c.rarity)} <span class="picker-confirm-sub">${escapeHtml(c.cardSubtitle || '')}</span>`;
+    const panel = document.createElement('div');
+    panel.className = 'picker-confirm';
+    panel.innerHTML = sameCard
+      ? `<div class="picker-confirm-text">This card is already in your unit as member ${otherIndex + 1}.</div>
+         <div class="picker-confirm-btns"><button type="button" class="board-btn picker-confirm-no">OK</button></div>`
+      : `<div class="picker-confirm-text">${escapeHtml(m.characterName)} is already in your unit as member ${otherIndex + 1}. Swap ${cardText(current)} for ${cardText(m)}?</div>
+         <div class="picker-confirm-btns"><button type="button" class="board-btn picker-confirm-yes">Swap</button><button type="button" class="board-btn picker-confirm-no">Cancel</button></div>`;
+    panel.querySelector('.picker-confirm-no').onclick = () => panel.remove();
+    const yes = panel.querySelector('.picker-confirm-yes');
+    if (yes) {
+      yes.onclick = () => {
+        other.cardId = m.cardId;
+        other.level = Math.min(other.level, maxLevelFor(m));
+        overlay.remove();
+        renderSelectionRow();
+        recompute();
+      };
+    }
+    box.insertBefore(panel, close);
+    (yes || panel.querySelector('.picker-confirm-no')).focus();
+  }
+
   function renderList(query) {
     list.innerHTML = '';
     const q = query.trim().toLowerCase();
@@ -1685,6 +1726,19 @@ function openPicker(slotState, isLeader) {
       sub.textContent = m.cardSubtitle || '';
       info.appendChild(sub);
       item.appendChild(info);
+
+      const takenIndex = takenBy.get(m.characterId);
+      if (takenIndex !== undefined) {
+        item.classList.add('picker-item-taken');
+        item.title = `${m.characterName} is already in your unit (member ${takenIndex + 1}). Pick this card to swap it in there.`;
+        const tag = document.createElement('span');
+        tag.className = 'picker-taken-badge';
+        tag.textContent = `In unit · member ${takenIndex + 1}`;
+        name.appendChild(tag);
+        item.onclick = () => confirmSwap(m, takenIndex);
+        list.appendChild(item);
+        continue;
+      }
 
       item.onclick = () => {
         slotState.cardId = m.cardId;
