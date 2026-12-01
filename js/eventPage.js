@@ -123,6 +123,9 @@ function todayIso() {
  * no event is running or announced. {event, status, holomemIds, bannerCards}; holomemIds =
  * every event holomem (all Spotlight chapters, or every banner card holomem otherwise).
  */
+/** Shows the multi-live board-node bug notice in the panel (see multiBugNote in renderEventPanel). */
+const MULTI_NODE_BUG_NOTICE = true;
+
 export function currentPanelEvent() {
   if (!eventsData) return null;
   const choices = selectableEvents(eventsData, todayIso());
@@ -313,6 +316,13 @@ export function renderEventPanel(container, ctx) {
        ${upcomingNote}
        ${event.verified ? '' : `<div class="ev-warn">Not yet checked against this event’s in-game bonus screen: banner cards and bonus sizes (Member +${event.memberBonusPercent}%, holomem +${event.holomemBonusPercent}%) are worked out from the game data.</div>`}`;
 
+  // Temporary notice (added 2026-12-01, owner's report): an in-game bug stops Yellow nodes and Red
+  // singer nodes from switching on in multi lives. Set MULTI_NODE_BUG_NOTICE to false once the game
+  // fixes it (and drop the What's New mention if it's still near the top).
+  const multiBugNote = MULTI_NODE_BUG_NOTICE
+    ? `<div class="ev-warn ev-bug"><b>Game bug in multi lives:</b> Yellow nodes and Red singer nodes may not switch on, so multi scores can be well below the site’s estimates (players report 15–20% lower). <b>Workaround:</b> on the difficulty selection screen in the multi room, change your leader to someone else, then change back. Your leader reloads with those nodes on.</div>`
+    : '';
+
   const holomemSelect =
     isSpotlight && holomems.length > 1
       ? `<label class="ev-field">Chapter <select class="ev-holomem">${holomems
@@ -331,6 +341,7 @@ export function renderEventPanel(container, ctx) {
   container.innerHTML = `
     <div class="panel-label">Event Points</div>
     ${eventHeader}
+    ${multiBugNote}
     <div class="ev-grid">
       <div class="ev-bonus">
         ${holomemSelect}

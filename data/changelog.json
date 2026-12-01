@@ -2,6 +2,14 @@
  "version": 1,
  "entries": [
   {
+   "id": "2026-12-01-multi-bug",
+   "date": "2026-12-01",
+   "title": "Multi-live bug notice",
+   "items": [
+    "<a href=\"#builder/events\">Events</a> tab: a notice about a game bug where Yellow nodes and Red singer nodes may not switch on in multi lives (scores 15–20% lower), with the workaround: change your leader on the difficulty selection screen, then change back."
+   ]
+  },
+  {
    "id": "2026-12-01-drag-faq",
    "date": "2026-12-01",
    "title": "Drag to reorder, FAQ updates",
