@@ -2,6 +2,14 @@
  "version": 1,
  "entries": [
   {
+   "id": "2026-12-02-headshot",
+   "date": "2026-12-02",
+   "title": "New song: HEADSHOT",
+   "items": [
+    "HEADSHOT (Hakos Baelz, 1:52) is now in the song list on every difficulty (Easy 3, Normal 10, Hard 18, Expert 27), with its special skill activation points and note chart. Its score multiplier isn't known yet, so its Max / Auto scores are estimates until the next game data update."
+   ]
+  },
+  {
    "id": "2026-12-01-chart-multiplier",
    "date": "2026-12-01",
    "title": "Song scores: new chart multiplier",
