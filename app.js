@@ -2626,6 +2626,10 @@ function computeFullResult(team, songOverride) {
 
   const scoreSupport = mergeScoreSupport(computeScoreSupport(result.passives), combinedBonuses.scoreSupportPermil, computeLeaderScoreSupport(result.leader));
 
+  // Active-granted Score Support (Koyori 0124) is NOT folded in here: it is
+  // window-gated, so the engine applies it per second (Unit Score base and
+  // boosted passes, coverage timeline) from the active results themselves.
+
   return { leaderCard, unit, result, scoreSupport, baseStats, pureBaseStats, song: currentSong, combinedBonuses, pureActives, passiveProbUp, team };
 }
 
@@ -3465,6 +3469,16 @@ function renderMemberActiveCard(activeResult, card, scoreSupport) {
         : 'base value shown \u2014 would be higher if met';
     conditionLine += `<div class="effect-detail" style="margin-bottom:6px;"><span class="pill ${pillClass}">${pillText}</span> ${condText} \u2014 ${valueNote}</div>`;
   }
+  if (activeResult.grantScoreSupportRawPercent && activeResult.activationConditionMet !== false) {
+    const condText = CONDITION_LABELS[activeResult.grantScoreSupportCondition?.type]?.(activeResult.grantScoreSupportCondition) ?? 'Conditional';
+    const met = activeResult.grantScoreSupportConditionMet;
+    const pillClass = met === true ? 'met' : met === 'assumed' ? 'situational' : 'unmet';
+    const pillText = met === true ? 'MET' : met === 'assumed' ? 'ASSUMED MET' : 'NOT MET';
+    const note = met === true || met === 'assumed'
+      ? `while this skill is on, all active skills (this one included) get Score Support +${activeResult.grantScoreSupportRawPercent.toFixed(0)}%`
+      : `would give all active skills (this one included) Score Support +${activeResult.grantScoreSupportRawPercent.toFixed(0)}% while this skill is on`;
+    conditionLine += `<div class="effect-detail" style="margin-bottom:6px;"><span class="pill ${pillClass}">${pillText}</span> ${condText} — ${note}</div>`;
+  }
   div.innerHTML = `
     ${conditionLine}
     <div class="active-skill-grid">
@@ -4284,6 +4298,8 @@ function computeUnitScoreBreakdown(computed, opts = {}) {
 
   const eOutfit = computeLeaderScoreSupport(result.leader); // percent
   const ePassive = computeScoreSupport(result.passives); // percent
+  // (Active-granted Score Support is part of the Active Skill line itself:
+  // it is applied inside both passes, so it is not a quota here.)
   const eBoard = combinedBonuses.scoreSupportPermil; // permil (per computeBoardBonuses) - red-leader nodes only, no yellow folded in
   const probUp = combinedBonuses.activationProbabilityPermil;
   const shorten = combinedBonuses.cooldownShortenPermil;

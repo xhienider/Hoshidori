@@ -192,14 +192,32 @@ def build_active_skill(dm: Datamine, card: dict, warnings: list[str]) -> dict:
         add_trigger_id = lvl.get("additionalLiveSkillTriggerGroupId")
         add_eff_id = lvl.get("additionalLiveActiveSkillEffectGroupId")
         add_eff = dm.active_effects.get(add_eff_id) if add_eff_id else None
+        # The additional effect pair means one of two things, told apart by type:
+        #   - SAME type as the base Score Up -> an ENHANCED boost that REPLACES
+        #     the base when the condition holds (Lamy 0125, and every "main 14"
+        #     enhanced active): enhancedCondition / enhancedEffects, as before.
+        #   - a DIFFERENT type -> a conditional GRANT that stacks ON TOP of the
+        #     base (first seen Koyori 0124, "main 15": base Score Up 110% PLUS,
+        #     with 2+ holoX, "Grants Score Support Effect of 15%"). This must
+        #     NOT go in enhancedEffects - that would make the engine replace her
+        #     Score Up. Written as conditionalGrant* instead; the base `effects`
+        #     stay intact. Only Score Support (SCORE_UP_EFFECT_UP) is modelled;
+        #     any other different-type add-on is flagged for review.
+        base_type = eff["type"] if eff else None
+        is_enhanced_replace = bool(add_eff) and add_eff["type"] == base_type
         entry = {
             "coolTimeMs": lvl["coolTimeMillisecond"],
             "activationProbabilityPermil": lvl["activationProbabilityPermilMultiply"],
             "effectDurationMs": lvl["effectDurationMillisecond"],
             "effects": [{"type": eff["type"], "value": eff["value"], "target": None}] if eff else [],
-            "enhancedCondition": resolve_trigger(dm, add_trigger_id),
-            "enhancedEffects": [{"type": add_eff["type"], "value": add_eff["value"], "target": None}] if add_eff else [],
+            "enhancedCondition": resolve_trigger(dm, add_trigger_id) if is_enhanced_replace else None,
+            "enhancedEffects": [{"type": add_eff["type"], "value": add_eff["value"], "target": None}] if is_enhanced_replace else [],
         }
+        if add_eff and not is_enhanced_replace:
+            if not add_eff["type"].endswith("_SCORE_UP_EFFECT_UP_PERMIL_UP"):
+                warnings.append(f"{card['id']}: active additional effect is a NEW different-type shape ({add_eff['type']}) - only Score Support grants are modelled; review.")
+            entry["conditionalGrantCondition"] = resolve_trigger(dm, add_trigger_id)
+            entry["conditionalGrantEffects"] = [{"type": add_eff["type"], "value": add_eff["value"], "target": None}]
         # ACTIVATION GATE (first seen 2026-11, "main 14": Miko 0120, Luna 0121).
         # A `liveSkillTriggerGroupId` on the active LEVEL row (not the usual
         # additional* pair) gates the WHOLE skill - in-game text "With 2 or more

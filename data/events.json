@@ -539,6 +539,43 @@
       ]
     },
     {
+      "id": "marathon_event-normal-011",
+      "name": "Untying Snowbound Secrets",
+      "type": "score_challenge",
+      "start": "2026-12-06",
+      "end": "2026-12-13",
+      "endAt": "2026-12-13T19:00:00+08:00",
+      "chapters": [
+        {
+          "chapter": 1,
+          "holomem": null,
+          "story": null
+        }
+      ],
+      "holomems": [
+        "chr-00030",
+        "chr-00037"
+      ],
+      "banner": "Wrapped Up Just For You♡",
+      "bannerCards": [
+        "card-00037-5-uniq-0124-00",
+        "card-00030-5-uniq-0125-00"
+      ],
+      "songIds": [
+        "m0412",
+        "m0526",
+        "m0530"
+      ],
+      "memberBonusPercent": 30,
+      "holomemBonusPercent": 30,
+      "verified": false,
+      "inferred": [
+        "start/banner matched by order",
+        "banner cards = 5-star cards new in this dump",
+        "end date ESTIMATED (7-day run) - not in game data for score challenges; confirm from the in-game event screen"
+      ]
+    },
+    {
       "id": "marathon_event-normal-007",
       "name": "Neon Sunshine Festival",
       "type": "point_rally",

@@ -233,6 +233,11 @@ export function computeUnit(input, data) {
           baseEffects: levelData.effects.map((e) => ({ type: e.type, valuePercent: Number(e.value) / 10 })),
           enhancedEffects: levelData.enhancedEffects?.map((e) => ({ type: e.type, valuePercent: Number(e.value) / 10 })) ?? [],
           effects: [],
+          // gated-off skill grants nothing (kept for a consistent object shape)
+          grantScoreSupportCondition: levelData.conditionalGrantCondition ?? null,
+          grantScoreSupportConditionMet: false,
+          grantScoreSupportRawPercent: (levelData.conditionalGrantEffects || []).find((e) => e.type.endsWith('_SCORE_UP_EFFECT_UP_PERMIL_UP')) ? Number((levelData.conditionalGrantEffects || []).find((e) => e.type.endsWith('_SCORE_UP_EFFECT_UP_PERMIL_UP')).value) / 10 : 0,
+          grantScoreSupportPercent: 0,
         };
       }
     }
@@ -246,6 +251,26 @@ export function computeUnit(input, data) {
       const evalResult = evaluateLeaderCondition(levelData.enhancedCondition, leaderCard, unitCards, characterGroupings);
       conditionMet = evalResult === 'situational' ? 'assumed' : evalResult;
       effectiveEffects = conditionMet === true || conditionMet === 'assumed' ? levelData.enhancedEffects : levelData.effects;
+    }
+
+    // Conditional GRANT on an active skill (first seen Koyori 0124, "main 15"):
+    // the base Score Up stays, and a SEPARATE Score Support effect is granted
+    // unit-wide when a deck condition holds ("With 2+ holoX, Grants Score
+    // Support 15%"). Stored as conditionalGrant* by add_new_cards.py so it is
+    // NOT confused with the enhanced-replace shape above. Only Score Support is
+    // modelled; the deck condition is static (holoX count), so it is evaluated
+    // like any other DECK_CARD condition (live-state would be assumed, as
+    // elsewhere). computeActiveScoreSupport() reads the resolved fields below.
+    let grantScoreSupportPercent = 0; // effective (0 unless met); raw kept for UI
+    let grantRawPercent = 0;
+    let grantConditionMet = null;
+    const grantCondition = levelData.conditionalGrantCondition ?? null;
+    const grantEffect = (levelData.conditionalGrantEffects || []).find((e) => e.type.endsWith('_SCORE_UP_EFFECT_UP_PERMIL_UP'));
+    if (grantEffect) {
+      grantRawPercent = Number(grantEffect.value) / 10;
+      const ev = evaluateLeaderCondition(grantCondition, leaderCard, unitCards, characterGroupings);
+      grantConditionMet = ev === 'situational' ? 'assumed' : ev;
+      grantScoreSupportPercent = grantConditionMet === true || grantConditionMet === 'assumed' ? grantRawPercent : 0;
     }
 
     return {
@@ -263,6 +288,12 @@ export function computeUnit(input, data) {
         type: e.type,
         valuePercent: Number(e.value) / 10,
       })),
+      // Conditional active-granted Score Support (0 when absent/unmet); raw value
+      // and condition carried for the card UI. See computeActiveScoreSupport.
+      grantScoreSupportCondition: grantCondition,
+      grantScoreSupportConditionMet: grantConditionMet,
+      grantScoreSupportRawPercent: grantRawPercent,
+      grantScoreSupportPercent,
     };
   });
 
@@ -1733,6 +1764,26 @@ const PASSIVE_ACTIVATION_UP_TYPE =
  * add it to the board's activationProbabilityPermil map (sources sum).
  * @returns {Record<string, number>} cardId -> permil received (empty for units without such a passive)
  */
+/**
+ * Total Score Support granted by members' ACTIVE skills whose condition holds
+ * (first seen Koyori 0124, "main 15": "With 2+ holoX, Grants Score Support
+ * 15%"). Display/summary only. The scoring itself is WINDOW-GATED (working
+ * model 2026-12-06, user's call until proven in-game): the grant applies only
+ * in seconds the granter's own skill is ON, to every member ON then (itself too) -
+ * in the Unit Score base pass (mag*(1+G)), the boosted pass (mag*(1+E+G)) and
+ * the song coverage timeline. See meanOfTimeline / simulateActiveTimeline.
+ * @returns {number} unit-wide Score Support percent to add to every member
+ */
+export function computeActiveScoreSupport(activeResults) {
+  let total = 0;
+  for (const a of activeResults || []) {
+    // A gated-off active (activationConditionMet === false) grants nothing.
+    if (a.activationConditionMet === false) continue;
+    total += a.grantScoreSupportPercent || 0;
+  }
+  return total;
+}
+
 export function computePassiveActivationUp(passiveResults) {
   const up = {};
   for (const p of passiveResults) {
@@ -1819,6 +1870,13 @@ export function extractActiveSkillInputs(activeResults, unitCards) {
       card.comboOnsetT = Number(a.enhancedCondition.threshold) / 2;
     }
 
+    // Window-gated Score Support granted by this card's active (Koyori 0124):
+    // while THIS card's skill is ON, every ON card's magnitude (its own too) gets +G.
+    // Set only when the grant's condition holds (see meanOfTimeline).
+    if (a.grantScoreSupportPercent > 0 && a.activationConditionMet !== false) {
+      card.grantPermil = Math.round(a.grantScoreSupportPercent * 10);
+    }
+
     return card;
   });
 }
@@ -1865,12 +1923,32 @@ export function computeBaseActiveSkillPercent(cards) {
 function meanOfTimeline(cards) {
   const perSecond = [];
   let sum = 0;
+  const granters = cards.filter((c) => c.grantPermil > 0);
   for (let t = 1; t <= UNIT_SCORE_TIMELINE_SECONDS; t++) {
     let sumMagProb = 0;
     let sumProb = 0;
+    // ACTIVE-GRANTED SCORE SUPPORT (Koyori 0124, working model 2026-12-06,
+    // user's call until proven in-game): a granter's +G applies only in the
+    // seconds its own skill is ON, to EVERY card ON then - its own skill too
+    // (user's call 2026-12-06).
+    //   base pass:    mag' = ceil(mag * (1000 + G) / 1000)
+    //   boosted pass: mag' = ceil(mag * (1000 + E + G) / 1000)  (added to E)
+    // Same ceil rounding as E. With no granter ON, nothing changes.
+    let grantOn = 0;
+    for (const g of granters) if (isActiveOnAt(g, t)) grantOn += g.grantPermil;
     for (const c of cards) {
       if (!isActiveOnAt(c, t)) continue;
-      sumMagProb += magAt(c, t) * c.probPermil;
+      const G = grantOn; // applies to every ON card, the granter's own skill included
+      let mag = magAt(c, t);
+      if (G > 0) {
+        if (c.boostE != null) {
+          const m0 = c.comboOnsetT != null && t >= c.comboOnsetT ? c.baseEnhancedMagPermil : c.baseMagPermil;
+          mag = Math.ceil((m0 * (1000 + c.boostE + G)) / 1000);
+        } else {
+          mag = Math.ceil((mag * (1000 + G)) / 1000);
+        }
+      }
+      sumMagProb += mag * c.probPermil;
       sumProb += c.probPermil;
     }
     const v = sumMagProb / Math.max(1000, sumProb);
@@ -1917,13 +1995,18 @@ export function computeBoostedActiveSkillPercent(baseCards, scoreSupportPercent,
       probPermil: Math.min(1000, Math.ceil((c.probPermil * (1000 + probUp)) / 1000)), // capped at 100%
       cooldown: (c.cooldown * 1000) / (1000 + shorten),
       duration: c.duration,
+      // kept for the window-gated active-granted Score Support (meanOfTimeline)
+      boostE: E,
+      baseMagPermil: c.magPermil,
     };
+    if (c.grantPermil > 0) boosted.grantPermil = c.grantPermil;
     // "the same time-gated magnitude feeds the boosted pass" - the combo-gate
     // onset still applies here, with E boosting whichever of base/enhanced is
     // active at that second.
     if (c.comboOnsetT != null) {
       boosted.comboOnsetT = c.comboOnsetT;
       boosted.enhancedMagPermil = Math.ceil((c.enhancedMagPermil * (1000 + E)) / 1000);
+      boosted.baseEnhancedMagPermil = c.enhancedMagPermil;
     }
     return boosted;
   });
@@ -2129,6 +2212,12 @@ export function simulateActiveTimeline({
       }
     }
 
+    // Window-gated active-granted Score Support (Koyori 0124): +G% to every
+    // active member (the granter included) in the seconds the granter's skill is ON.
+    const isOn = (a) => (a.coolTimeSeconds && a.effectDurationSeconds ? t >= a.coolTimeSeconds && t % a.coolTimeSeconds < a.effectDurationSeconds : false);
+    let grantOn = 0;
+    for (const a of activeResults) if (a.grantScoreSupportPercent > 0 && a.activationConditionMet !== false && isOn(a)) grantOn += a.grantScoreSupportPercent;
+
     const perMember = activeResults.map((a, i) => {
       const cardId = unitCards[i].cardId;
       const cooldown = a.coolTimeSeconds;
@@ -2136,7 +2225,8 @@ export function simulateActiveTimeline({
       const scoreEffect = a.effects?.find((e) => e.type.endsWith('_TYPE_SCORE_UP_PERMIL_UP'));
       const baseBonus = scoreEffect ? scoreEffect.valuePercent : 0;
       const active = cooldown && dur ? t >= cooldown && t % cooldown < dur : false;
-      const support = scoreSupport[cardId] || 0;
+      const grant = grantOn; // the granter's own skill is boosted too
+      const support = (scoreSupport[cardId] || 0) + grant;
       const effectiveBonus = active ? baseBonus * (1 + (support + specialBonus) / 100) : 0;
 
       const specialActivationUp = inSpecialWindow
