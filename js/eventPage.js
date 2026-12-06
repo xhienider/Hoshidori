@@ -125,8 +125,9 @@ function todayIso() {
  * card holomem otherwise); songIds = the event's own songs; highlightHolomemIds = whose songs
  * Highlight can pick (the panel's chosen Spotlight chapter, else every event holomem).
  */
-/** Shows the multi-live board-node bug notice in the panel (see multiBugNote in renderEventPanel). */
-const MULTI_NODE_BUG_NOTICE = true;
+/** Shows the multi-live board-node bug notice in the panel (see multiBugNote in renderEventPanel).
+ *  Off since 2026-12-06: the game fixed the bug (owner). */
+const MULTI_NODE_BUG_NOTICE = false;
 
 export function currentPanelEvent() {
   if (!eventsData) return null;

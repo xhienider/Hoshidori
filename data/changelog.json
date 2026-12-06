@@ -2,6 +2,18 @@
  "version": 1,
  "entries": [
   {
+   "id": "2026-12-06-snowbound",
+   "date": "2026-12-06",
+   "title": "New cards, songs and event: Untying Snowbound Secrets",
+   "items": [
+    "<b>New event: Untying Snowbound Secrets</b> (Score Challenge, from 6 Dec). Banner cards: Yukihana Lamy and Hakui Koyori. It's in the Events tab for testing your team. The event's own songs are Holy Hurry Merry Go Round!!, Muteki☆Honki da Survivor! and Girls seeks Q.E.D. (2025 ver.). The end date (13 Dec) and the +30% Member / +30% holomem bonuses are estimates until they're checked in-game.",
+    "<b>New cards:</b> ★5 Yukihana Lamy (Midnight Thrills &amp; Tipsy Smiles) and ★5 Hakui Koyori (Crafty Prof's Spellbinding Party), with their connect effects.",
+    "<b>Koyori's active skill is a new kind:</b> Score UP 110%, and with 2 or more holoX members it also grants Score Support 15% while her skill is on. The site applies that 15% to every active skill that's on during those seconds, hers included, in the Unit Score and Skill Coverage. This is a working model until it's confirmed in-game.",
+    "<b>New songs</b> on every difficulty, with their special skill activation points and note charts: Holy Hurry Merry Go Round!! (Lamy &amp; Koyori), Muteki☆Honki da Survivor! (Lamy) and Girls seeks Q.E.D. (2025 ver.) (Koyori), out now; Oh! Asmara (Kobo Kanaeru, from 11 Dec) and Kawayo (Nakiri Ayame, from 12 Dec).",
+    "<b>HEADSHOT:</b> its score multiplier is now known (+10% on every note), so its Max / Auto scores are no longer estimates. Its MV link is in too."
+   ]
+  },
+  {
    "id": "2026-12-02-headshot",
    "date": "2026-12-02",
    "title": "New song: HEADSHOT",
