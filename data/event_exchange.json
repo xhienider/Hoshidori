@@ -1,5 +1,5 @@
 {
- "_comment": "Event exchange shops, paid in Event Badges (badges per live = ceil(event points / 10)). Items, tiers and purchase limits come from the game data (ExchangeBoothFixedItem.json: id + purchaseLimitQuantity only; tier N+1 unlocks when tier N is bought out, via ConditionType_EXCHANGE_FIXED_ITEM_PURCHASE_ALL). Costs and quantities are NOT in the game data (server-side) - read from in-game screenshots (user, 2026-11-30, Joyful Twinkle Night). limit null = unlimited (leftover-badge sink). Point Rally events normal-008/009/010 have identical item lists and limits in the data; costs checked on normal-010 only.",
+ "_comment": "Event exchange shops, paid in Event Badges (badges per live = ceil(event points / 10)). Items, tiers and purchase limits come from the game data (ExchangeBoothFixedItem.json: id + purchaseLimitQuantity only; tier N+1 unlocks when tier N is bought out, via ConditionType_EXCHANGE_FIXED_ITEM_PURCHASE_ALL). Costs and quantities are NOT in the game data (server-side) - read from in-game screenshots (user, 2026-11-30, Joyful Twinkle Night). limit null = unlimited (leftover-badge sink). Point Rally events normal-008/009/010 have identical item lists and limits in the data; costs checked on normal-010 only. Score Challenge normal-011 (Untying Snowbound Secrets) has the same list plus Soda Pop Coin (mini_game_fishing_coin, limit 20; cost/qty assumed). Optional per-template costNote overrides the planner's cost note.",
  "templates": [
   {
    "id": "point-rally-v1",
@@ -31,6 +31,40 @@
     {"key": "facility-area_a01-002-2", "group": "Harmony Garden materials", "name": "Glass", "qty": 10, "cost": 200, "limit": 10},
     {"key": "mini_game_bet_coin", "group": "Minigame coins", "name": "Mega Sphere Coin", "qty": 1000, "cost": 200, "limit": 20},
     {"key": "mini-game-chase-coin", "group": "Minigame coins", "name": "Harmony Garden Coin", "qty": 1000, "cost": 200, "limit": 20}
+   ]
+  },
+  {
+   "id": "score-challenge-v1",
+   "events": ["marathon_event-normal-011"],
+   "verifiedOn": "marathon_event-normal-010",
+   "costNote": "Costs were read from Joyful Twinkle Night’s shop. This event has the same items and limits in the game data, plus Soda Pop Coin (20×), whose cost and amount are assumed to match the other minigame coins until checked in-game.",
+   "items": [
+    {"key": "poster", "group": "Event Memory", "name": "Event Memory", "qty": 1, "cost": 10000, "limit": 1},
+    {"key": "card_limit_break-cmn-sr-001", "group": "Hololium", "name": "Hololium (tier 1)", "qty": 1, "cost": 10000, "limit": 1},
+    {"key": "card_limit_break-cmn-sr-002", "group": "Hololium", "name": "Hololium (tier 2)", "qty": 1, "cost": 20000, "limit": 2},
+    {"key": "selectable_reward_box-item-card_limit_break-attribute_1-100", "group": "Bloom boxes", "name": "Beads Bundle M", "qty": 1, "cost": 350, "limit": 20},
+    {"key": "selectable_reward_box-item-card_limit_break-attribute_2-10", "group": "Bloom boxes", "name": "A Jar of Crystals S", "qty": 1, "cost": 300, "limit": 30},
+    {"key": "card_level_up-001", "group": "Lesson Pt", "name": "Lesson Pt (tier 1)", "qty": 5000, "cost": 100, "limit": 50},
+    {"key": "card_level_up-002", "group": "Lesson Pt", "name": "Lesson Pt (tier 2)", "qty": 5000, "cost": 200, "limit": 100},
+    {"key": "card_level_up-003", "group": "Lesson Pt", "name": "Lesson Pt (tier 3)", "qty": 50, "cost": 100, "limit": null},
+    {"key": "skill_tree_leader-1", "group": "Red board", "name": "Red Cube", "qty": 5, "cost": 150, "limit": 45},
+    {"key": "skill_tree_leader-2", "group": "Red board", "name": "Red Hexa", "qty": 1, "cost": 300, "limit": 30},
+    {"key": "skill_tree_card-1", "group": "Blue board", "name": "Blue Cube", "qty": 5, "cost": 150, "limit": 45},
+    {"key": "skill_tree_card-2", "group": "Blue board", "name": "Blue Hexa", "qty": 1, "cost": 300, "limit": 30},
+    {"key": "skill_tree_allmember-1", "group": "Green board", "name": "Green Cube", "qty": 5, "cost": 150, "limit": 45},
+    {"key": "skill_tree_allmember-2", "group": "Green board", "name": "Green Hexa", "qty": 1, "cost": 300, "limit": 30},
+    {"key": "skill_tree_content-1", "group": "Yellow board", "name": "Yellow Cube", "qty": 5, "cost": 150, "limit": 45},
+    {"key": "skill_tree_content-2", "group": "Yellow board", "name": "Yellow Hexa", "qty": 1, "cost": 300, "limit": 30},
+    {"key": "gold-001", "group": "Hologold", "name": "Hologold (tier 1)", "qty": 10000, "cost": 100, "limit": 50},
+    {"key": "gold-002", "group": "Hologold", "name": "Hologold (tier 2)", "qty": 10000, "cost": 200, "limit": 100},
+    {"key": "gold-003", "group": "Hologold", "name": "Hologold (tier 3)", "qty": 1, "cost": 1, "limit": null},
+    {"key": "facility-area_a01-001-1", "group": "Harmony Garden materials", "name": "Nail", "qty": 30, "cost": 200, "limit": 10},
+    {"key": "facility-area_a01-002-1", "group": "Harmony Garden materials", "name": "Stone", "qty": 10, "cost": 200, "limit": 10},
+    {"key": "facility-area_a01-001-2", "group": "Harmony Garden materials", "name": "Paint", "qty": 30, "cost": 200, "limit": 10},
+    {"key": "facility-area_a01-002-2", "group": "Harmony Garden materials", "name": "Glass", "qty": 10, "cost": 200, "limit": 10},
+    {"key": "mini_game_bet_coin", "group": "Minigame coins", "name": "Mega Sphere Coin", "qty": 1000, "cost": 200, "limit": 20},
+    {"key": "mini-game-chase-coin", "group": "Minigame coins", "name": "Harmony Garden Coin", "qty": 1000, "cost": 200, "limit": 20},
+    {"key": "mini_game_fishing_coin", "group": "Minigame coins", "name": "Soda Pop Coin", "qty": 1000, "cost": 200, "limit": 20}
    ]
   }
  ]

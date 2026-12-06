@@ -320,7 +320,7 @@ export function renderEventPanel(container, ctx) {
         <button type="button" class="mini-btn ev-ex-settarget"${target === exTarget ? ' disabled' : ''}>${target === exTarget ? 'Target set' : `Set target to ${fmt(exTarget)}`}</button>
       </div>
       <div class="estimate-note">Each live gives Event Badges = event points ÷ 10 (rounded up), so badges × 10 event points is always enough. Tiers unlock in order: tier 2 opens once tier 1 is sold out. Leftover badges can go on the unlimited items (${sinks.join(', ')}).${
-        unverified ? ' Costs were read from Joyful Twinkle Night’s shop; this event has the same items and limits in the game data.' : ''
+        unverified ? ` ${esc(exTemplate.costNote || 'Costs were read from Joyful Twinkle Night’s shop; this event has the same items and limits in the game data.')}` : ''
       }</div>
     </details>`;
   }

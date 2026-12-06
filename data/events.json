@@ -543,8 +543,8 @@
       "name": "Untying Snowbound Secrets",
       "type": "score_challenge",
       "start": "2026-12-06",
-      "end": "2026-12-13",
-      "endAt": "2026-12-13T19:00:00+08:00",
+      "end": "2026-12-14",
+      "endAt": "2026-12-14T19:00:00+08:00",
       "chapters": [
         {
           "chapter": 1,
@@ -568,11 +568,11 @@
       ],
       "memberBonusPercent": 30,
       "holomemBonusPercent": 30,
-      "verified": false,
+      "verified": true,
       "inferred": [
         "start/banner matched by order",
         "banner cards = 5-star cards new in this dump",
-        "end date ESTIMATED (7-day run) - not in game data for score challenges; confirm from the in-game event screen"
+        "end date not in game data for score challenges - taken from the in-game event screen (Until 12/14/2026 18:59 SGT)"
       ]
     },
     {
