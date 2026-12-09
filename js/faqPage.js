@@ -607,7 +607,7 @@ function buildActivationCalc() {
   const note = el(
     'p',
     'faq-calc-note',
-    `Value = notes in the ${SPECIAL_WINDOW_SECONDS} seconds after each point, weighted by combo bonus, as a share of the best point. Combo assumes a clean full combo up to that point; under 100 switches off combo-100 specials’ activation-chance bonus. Members’ specials fire in unit order.`
+    `Value = notes in the ${SPECIAL_WINDOW_SECONDS} seconds after each point, weighted by note type (a hold tick counts 10% of a tap) and combo bonus, as a share of the best point. Combo assumes a clean full combo up to that point; under 100 switches off combo-100 specials’ activation-chance bonus. Members’ specials fire in unit order.`
   );
   box.append(row, verdict, table, note);
 

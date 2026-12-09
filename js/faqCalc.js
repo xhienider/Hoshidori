@@ -90,33 +90,27 @@ export const SPECIAL_WINDOW_SECONDS = 12;
  * For each of a song's special skill activation points (music.json
  * `feverSeconds`): the combo when it fires (assuming a clean full combo up to
  * then), the notes inside a SPECIAL_WINDOW_SECONDS window, and the window's
- * relative value = sum over those notes of (1 + combo bonus). A special only
- * boosts the active skill that is on, so `value` is how much a special placed
- * there can earn relative to the other points, not an absolute score.
+ * relative value = sum over those notes of (note weight / 1000) x (1 + combo
+ * bonus), with the same per-type weights the score engine uses (a tap is
+ * 1000, a flick 1050, a long-note tick only 100), so a window full of hold
+ * ticks is not mistaken for a dense one. A special only boosts the active
+ * skill that is on, so `value` is how much a special placed there can earn
+ * relative to the other points, not an absolute score.
  * @returns {null | {points: {index, t, combo, notes, value, pctOfBest}[], best: number, worst: number}}
  */
 export function activationPointProfile(song, density, difficulty, windowSeconds = SPECIAL_WINDOW_SECONDS) {
-  const perSecond = density?.[difficulty]?.perSecond;
+  const chart = chartNotes(density, difficulty);
   const times = song?.feverSeconds;
-  if (!perSecond || !times?.length) return null;
-  const counts = perSecond.map((e) => (e ? Number(e[0]) || 0 : 0));
-  const before = [0];
-  for (const c of counts) before.push(before[before.length - 1] + c);
+  if (!chart || !times?.length) return null;
+  const seconds = chart.firstIndexOfSecond.length - 1;
   const points = times.map((t, index) => {
-    const start = Math.max(0, Math.floor(t));
-    const end = Math.min(counts.length, start + windowSeconds);
-    const combo = before[Math.min(start, counts.length)];
-    let c = combo;
-    let notes = 0;
+    const start = Math.min(seconds, Math.max(0, Math.floor(t)));
+    const end = Math.min(seconds, start + windowSeconds);
+    const first = chart.firstIndexOfSecond[start];
+    const last = chart.firstIndexOfSecond[end];
     let value = 0;
-    for (let s = start; s < end; s++) {
-      for (let k = 0; k < counts[s]; k++) {
-        value += 1 + comboBonusAt(c);
-        c++;
-        notes++;
-      }
-    }
-    return { index: index + 1, t: Number(t), combo, notes, value };
+    for (let i = first; i < last; i++) value += (chart.notes[i].weight / 1000) * (1 + comboBonusAt(i));
+    return { index: index + 1, t: Number(t), combo: first, notes: last - first, value };
   });
   const maxValue = Math.max(...points.map((p) => p.value)) || 1;
   for (const p of points) p.pctOfBest = (p.value / maxValue) * 100;

@@ -3749,8 +3749,8 @@ function buildCoverageTable(timeline, unitCards, song, referenceColEls, noteDens
  *  manual board click would use, just automated across all 5 boards at once.
  *  Nothing is changed until "Apply to Boards" is pressed.
  *
- *  An optional "Prioritize fever windows" checkbox switches the optimizer to
- *  lexicographic mode: fully cover the song's 5 fever/Special-Skill windows
+ *  An optional "Prioritize special skill windows" checkbox switches the optimizer to
+ *  lexicographic mode: fully cover the song's 5 special skill windows
  *  first, and only maximize the rest of the song's coverage as a tiebreak -
  *  same fever-window definition buildCoverageTable already uses elsewhere
  *  (each fever timestamp + that slot's Special Skill effect duration). */

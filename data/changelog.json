@@ -2,6 +2,15 @@
  "version": 1,
  "entries": [
   {
+   "id": "2026-12-09-activation-points",
+   "date": "2026-12-09",
+   "title": "FAQ fix: which special skill activation point is strongest",
+   "items": [
+    "<b>Fixed:</b> the activation-point table in the FAQ answer “Does the position of my members in my unit matter?” counted every long-note hold tick as a full note. It now uses the same note weights as the score (a hold tick is worth 10% of a tap, a flick 105%), so stretches full of long holds no longer look stronger than they are. The strongest point changes on about half the songs. On Stellar Stellar (Expert), for example, point 4 is now the strongest, not point 1.",
+    "The FAQ answer's song figures are updated to cover all 251 songs: point 4 or 5 is still the strongest on most songs (173 of 251 on Expert), but check your song in the table."
+   ]
+  },
+  {
    "id": "2026-12-06-snowbound",
    "date": "2026-12-06",
    "title": "New cards, songs and event: Untying Snowbound Secrets",
