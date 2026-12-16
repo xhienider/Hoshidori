@@ -2,6 +2,26 @@
  "version": 1,
  "entries": [
   {
+   "id": "2026-12-16-power-up",
+   "date": "2026-12-16",
+   "title": "Member Power-Up Bonus now rounds like the game",
+   "items": [
+    "<b>Member Power-Up Bonus</b> is now rounded the way the game does it: the Upgrade Bonus % is taken of Member Parameter, Outfit Skill, Passive Skill and Holomem Board Bonus separately, each rounded up, then added. It now matches the game's figure exactly on our test unit. Overall Power moves by a few points at most.",
+    "<b>Fixed help text:</b> the Overall Power explanation said Member Power-Up Bonus includes Memory Bonus. It doesn't, and the site never added it; only the wording was wrong."
+   ]
+  },
+  {
+   "id": "2026-12-15-frosty",
+   "date": "2026-12-15",
+   "title": "New cards, songs and event: Frosty Breaths, Winter Dreams",
+   "items": [
+    "<b>New event: Frosty Breaths, Winter Dreams</b> (Spotlight, 16–30 Dec, ends 30 Dec 19:00 SGT). Banner cards: Oozora Subaru, Hakos Baelz, Omaru Polka and Ichijou Ririka, one chapter each. It's already in the Events tab so you can test your team before it opens. The +50% card / +50% holomem bonuses are taken from earlier Spotlight events until they're checked in-game.",
+    "<b>New cards:</b> ★5 Oozora Subaru (Spin Ducky Merry-Go-Round☆), ★5 Omaru Polka (Backlit by the Sparkling Stars), ★5 Ichijou Ririka (Dazzling Private Meeting) and ★5 Hakos Baelz (Everlasting Summer Party), with their connect effects.",
+    "<b>Polka's active skill works like Koyori's:</b> Score UP 105%, and with 2 or more Gen 5 members it also grants Score Support 15% while her skill is on. The site uses the same working model as for Koyori, which is still being checked in-game.",
+    "<b>New songs</b> on every difficulty, with their special skill activation points and note charts: Bloomin' (Subaru, from 16 Dec), NEVERLAND (Baelz, from 18 Dec), Winter Magic (Polka, from 20 Dec) and Bloom Again (Ririka, from 22 Dec)."
+   ]
+  },
+  {
    "id": "2026-12-09-activation-points",
    "date": "2026-12-09",
    "title": "FAQ fix: which special skill activation point is strongest",

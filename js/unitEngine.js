@@ -1566,10 +1566,10 @@ export function computeOverallPowerBreakdown(result, baseStats, memberOnlyBaseSt
   const baseByCardId = Object.fromEntries(baseStats.map((m) => [m.cardId, m.stats]));
   const memberOnlyByCardId = memberOnlyBaseStats ? Object.fromEntries(memberOnlyBaseStats.map((m) => [m.cardId, m.stats])) : null;
 
-  // Per-member accumulators, keyed by cardId - needed so Member Power-Up
-  // Bonus can be computed per member (per member parameter + outfit skill +
-  // passive skill + red/blue board bonus, summed, times the power-up %) then
-  // summed across the unit, rather than applying the % to one team-wide total.
+  // Per-member accumulators, keyed by cardId (per-member breakdown for
+  // display/debugging). Member Power-Up Bonus does NOT use these: the game
+  // rounds it per component on the team totals (see app.js
+  // computeMemberPowerUpBonus).
   const perMember = {};
   const ensure = (cardId) => (perMember[cardId] ??= { cardId, memberParameter: 0, outfitSkill: 0, passiveSkill: 0, redBonus: 0, blueBonus: 0 });
 

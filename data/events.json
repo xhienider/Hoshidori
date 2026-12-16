@@ -576,6 +576,61 @@
       ]
     },
     {
+      "id": "marathon_event-relay-005",
+      "name": "Frosty Breaths, Winter Dreams",
+      "type": "spotlight",
+      "start": "2026-12-16",
+      "end": "2026-12-30",
+      "endAt": "2026-12-30T19:00:00+08:00",
+      "chapters": [
+        {
+          "chapter": 1,
+          "holomem": "chr-00012",
+          "story": "Shuba's Christmas Holiday☆"
+        },
+        {
+          "chapter": 2,
+          "holomem": "chr-04012",
+          "story": "Rat's Rave Night"
+        },
+        {
+          "chapter": 3,
+          "holomem": "chr-00034",
+          "story": "Worrywart Fennec Hits the Street"
+        },
+        {
+          "chapter": 4,
+          "holomem": "chr-06003",
+          "story": "Positive Girl & Sparkling Path"
+        }
+      ],
+      "holomems": [
+        "chr-00012",
+        "chr-04012",
+        "chr-00034",
+        "chr-06003"
+      ],
+      "banner": "Radiant Illuminated Night",
+      "bannerCards": [
+        "card-00012-5-uniq-0126-00",
+        "card-00034-5-uniq-0127-00",
+        "card-06003-5-uniq-0128-00",
+        "card-04012-5-uniq-0129-00"
+      ],
+      "songIds": [
+        "m0415",
+        "m0418",
+        "m0416",
+        "m0417"
+      ],
+      "memberBonusPercent": 50,
+      "holomemBonusPercent": 50,
+      "verified": false,
+      "inferred": [
+        "banner cards = chapter holomems' closest-numbered 5-star cards"
+      ]
+    },
+    {
       "id": "marathon_event-normal-007",
       "name": "Neon Sunshine Festival",
       "type": "point_rally",

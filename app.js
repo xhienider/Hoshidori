@@ -400,7 +400,7 @@ const state = {
   },
   mobileAccordionExpanded: new Set(['leader']), // which slot keys are open on mobile
   manualMemoryBonusPercent: 0, // "Unit Stats X%" from the Memory Stand screen - % of Member Parameter only
-  manualPowerUpBonusPercent: 0, // "Upgrade Bonus X%" from the Member training screen - % of (Member Parameter + Outfit Skill + Passive Skill + Memory Bonus)
+  manualPowerUpBonusPercent: 0, // "Upgrade Bonus X%" from the Member training screen - % of Member Parameter, Outfit Skill, Passive Skill and Holomem Board Bonus (not Memory Bonus)
   manualHolomemBoardBonusIngame: null, // deprecated - superseded by manualGreenBonus (recalculated via the Green Bonus popup, not a locked-in raw total)
   manualGreenBonus: null, // Green/Content-area board bonus (delta only), computed by subtracting the site's live Red+Blue total from a player-entered in-game figure via the "Calculate Green Bonus" popup. null = not yet calculated.
   greenSource: null, // 'manual' | 'board' | null (null = default: manual if manualGreenBonus is set, else board) - see greenSourceOf()
@@ -4234,22 +4234,28 @@ function effectiveHolomemBoardBonus(breakdown, greenBonus) {
 /** The scalar "Overall Power" total shown in the Power panel, factored out so
  *  the score calculator (deckPower) can reuse the exact same formula instead
  *  of risking the two drifting apart. */
-/** Member Power-Up Bonus = sum over members of powerUpPercent% * (their own
- *  memberParameter + outfitSkill + passiveSkill + redBonus + blueBonus),
- *  each member's contribution CEILED individually before summing (not the
- *  aggregate total, and not a plain round) - deliberately excludes Memory
- *  Bonus, per spec. Green isn't a per-member value (it's a single roster-
- *  wide delta), so its own share is added once rather than distributed
- *  across members. Ceiling (not round) confirmed against the reverse-
- *  engineering doc's worked example ("per-slot ceilings"). */
+/** Member Power-Up Bonus ("Upgrade Bonus X%" on the Member training screen):
+ *  the % is taken of each of the four Overall Power components separately -
+ *  Member Parameter, Outfit Skill, Passive Skill and Holomem Board Bonus
+ *  (Red + Blue + Green) - each rounded UP, then added. Memory Bonus is not
+ *  included. Confirmed in-game (2026-12-14) on the TB01 demo unit at 6.15%:
+ *  ceil(127,361) 7,833 + ceil(68,717) 4,227 + ceil(13,139) 809 +
+ *  ceil(101,310) 6,231 = 19,100, exactly the game's figure (rounding per
+ *  member, per member per stat, or once on the total all miss by 2-11).
+ *  Also fits the 2026-12-01 Green before/after test (-4 when the board
+ *  component dropped 100,948 -> 100,873; that team's Upgrade Bonus works out
+ *  at 5.97%). The percentage is applied in fixed point so values like 6.15%
+ *  don't pick up float error before the ceiling. */
 function computeMemberPowerUpBonus(breakdown, greenBonus, powerUpPercent) {
-  let total = 0;
-  for (const m of breakdown.perMember) {
-    const subtotal = m.memberParameter + m.outfitSkill + m.passiveSkill + m.redBonus + m.blueBonus;
-    total += Math.ceil(subtotal * (powerUpPercent / 100));
-  }
-  total += Math.ceil((greenBonus || 0) * (powerUpPercent / 100));
-  return total;
+  const scaled = Math.round((Number(powerUpPercent) || 0) * 10000); // % to 4 decimals
+  if (!scaled) return 0;
+  const part = (value) => Math.ceil((Math.round(value) * scaled) / 1000000);
+  return (
+    part(breakdown.memberParameter) +
+    part(breakdown.outfitSkill) +
+    part(breakdown.passiveSkill) +
+    part(breakdown.redBonus + breakdown.blueBonus + (greenBonus || 0))
+  );
 }
 
 /** Memory Bonus ("Unit Stats X%" on the Memory Stand screen) - a % of
@@ -4461,10 +4467,9 @@ function renderPowerRow(computed) {
   const green = greenSource === 'board' ? boardGreen.value : state.manualGreenBonus;
   const holomemBoardBonus = effectiveHolomemBoardBonus(breakdown, green);
   // Member Power-Up Bonus ("Upgrade Bonus X%" on the Member training screen)
-  // - per member, (their Member Parameter + Outfit Skill + Passive Skill +
-  // Red/Blue board bonus) * the power-up %, rounded per member then summed.
-  // Deliberately excludes Memory Bonus. Green's own share is added once,
-  // separately, since it isn't a per-member value.
+  // - the % of Member Parameter, Outfit Skill, Passive Skill and Holomem
+  // Board Bonus (incl. Green), each rounded up separately, then added.
+  // Not Memory Bonus. See computeMemberPowerUpBonus.
   const powerUpBonus = computeMemberPowerUpBonus(breakdown, green, state.manualPowerUpBonusPercent);
 
   const total = breakdown.memberParameter + breakdown.outfitSkill + breakdown.passiveSkill + holomemBoardBonus + memoryBonus + powerUpBonus;
@@ -4618,7 +4623,7 @@ function renderPowerRow(computed) {
   panel.appendChild(grid);
 
   const note = makeHowNote(
-    'Member Parameter, Outfit Skill, Passive Skill, and Holomem Board Bonus are computed directly from real game data. Green comes from either your in-game figure (Manual) or the Holomem Boards page (switch on the Green Bonus row). Memory Bonus is the "Unit Stats %" from the Memory Stand screen, applied to Member Parameter only. Member Power-Up Bonus is the "Upgrade Bonus %" from the Member training screen, applied to Member Parameter + Outfit Skill + Passive Skill + Holomem Board Bonus + Memory Bonus. Enter both manually above.'
+    'Member Parameter, Outfit Skill, Passive Skill, and Holomem Board Bonus are computed directly from real game data. Green comes from either your in-game figure (Manual) or the Holomem Boards page (switch on the Green Bonus row). Memory Bonus is the "Unit Stats %" from the Memory Stand screen, applied to Member Parameter only. Member Power-Up Bonus is the "Upgrade Bonus %" from the Member training screen, applied to Member Parameter, Outfit Skill, Passive Skill and Holomem Board Bonus (not Memory Bonus), each rounded up separately. Enter both manually above.'
   );
   panel.appendChild(note);
 
