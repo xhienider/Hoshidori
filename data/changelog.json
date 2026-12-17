@@ -2,6 +2,15 @@
  "version": 1,
  "entries": [
   {
+   "id": "2026-12-17-spotlight-exchange",
+   "date": "2026-12-17",
+   "title": "Exchange planner for Frosty Breaths, Winter Dreams",
+   "items": [
+    "<b>Exchange planner for Spotlight events:</b> the Events tab's planner now works for Frosty Breaths, Winter Dreams. In a Spotlight event each holomem's chapter pays in her own badges. Her booth sells her Event Memory and 10 of each Hexa, and turns her badges into Shared badges one for one; the Shared booth sells everything else. The planner totals both, and shows how many of each holomem's own badges her booth needs (22,000, about 220,000 event points in her chapter). Buying out everything takes 251,000 badges. Costs and amounts are from the in-game shop.",
+    "<b>Soda Pop Coin</b> is 500 coins for 200 badges (the planner had assumed 1,000)."
+   ]
+  },
+  {
    "id": "2026-12-16-power-up",
    "date": "2026-12-16",
    "title": "Member Power-Up Bonus now rounds like the game",

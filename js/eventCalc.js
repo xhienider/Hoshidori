@@ -253,16 +253,25 @@ export function exchangeTemplateFor(exchangeData, eventId) {
 }
 
 /** Badges to buy out every limited item in the groups not in `skipGroups`. Unlimited items
- *  (limit null) are leftover sinks and never counted. Returns {badges, byGroup: Map}. */
-export function exchangeBadges(template, skipGroups = []) {
+ *  (limit null) are leftover sinks and never counted. Spotlight templates mark the items of each
+ *  chapter holomem's own booth with booth: 'chapter' (Event Memory, Hexa); those are bought with
+ *  that holomem's badges and repeat for every chapter, so they count `chapters` times.
+ *  Returns {badges, byGroup: Map, perChapter} - perChapter = ticked chapter-booth badges for ONE
+ *  holomem (0 for single-booth events). */
+export function exchangeBadges(template, skipGroups = [], chapters = 1) {
   const skip = new Set(skipGroups);
   const byGroup = new Map();
   let badges = 0;
+  let perChapter = 0;
   for (const it of template?.items || []) {
     if (it.limit == null) continue;
-    const cost = it.cost * it.limit;
+    const one = it.cost * it.limit;
+    const cost = it.booth === 'chapter' ? one * chapters : one;
     byGroup.set(it.group, (byGroup.get(it.group) || 0) + cost);
-    if (!skip.has(it.group)) badges += cost;
+    if (!skip.has(it.group)) {
+      badges += cost;
+      if (it.booth === 'chapter') perChapter += one;
+    }
   }
-  return { badges, byGroup };
+  return { badges, byGroup, perChapter };
 }

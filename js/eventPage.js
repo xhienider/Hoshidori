@@ -293,13 +293,15 @@ export function renderEventPanel(container, ctx) {
   // --- exchange planner: badges to buy out the chosen groups -> event-point target ---
   const exTemplate = exchangeTemplateFor(exchangeData, event.id);
   const exSkip = s.exchangeSkip?.[event.id] || [];
-  const ex = exTemplate ? exchangeBadges(exTemplate, exSkip) : null;
+  const exChapters = Math.max(1, (event.chapters || []).length);
+  const ex = exTemplate ? exchangeBadges(exTemplate, exSkip, exChapters) : null;
+  const hasChapterBooths = !!exTemplate?.items.some((it) => it.booth === 'chapter');
   let exchangeHtml = '';
   if (ex) {
     const groupItems = (g) =>
       exTemplate.items
         .filter((it) => it.group === g && it.limit != null)
-        .map((it) => `${esc(it.name)} ×${fmt(it.qty)} for ${fmt(it.cost)} (${fmt(it.limit)}×)`)
+        .map((it) => `${esc(it.name)} ×${fmt(it.qty)} for ${fmt(it.cost)} (${fmt(it.limit)}×${it.booth === 'chapter' ? ` from each holomem’s booth, ${exChapters} holomems` : ''})`)
         .join(' · ');
     const rowsEx = [...ex.byGroup]
       .map(
@@ -319,7 +321,16 @@ export function renderEventPanel(container, ctx) {
         ${soFar ? `<span>Earned so far ≈ ${fmt(earned)} badges · ${earned >= ex.badges ? 'enough for everything ticked' : `${fmt(ex.badges - earned)} more to go (≈ ${fmt((ex.badges - earned) * 10)} event points)`}</span>` : ''}
         <button type="button" class="mini-btn ev-ex-settarget"${target === exTarget ? ' disabled' : ''}>${target === exTarget ? 'Target set' : `Set target to ${fmt(exTarget)}`}</button>
       </div>
-      <div class="estimate-note">Each live gives Event Badges = event points ÷ 10 (rounded up), so badges × 10 event points is always enough. Tiers unlock in order: tier 2 opens once tier 1 is sold out. Leftover badges can go on the unlimited items (${sinks.join(', ')}).${
+      ${
+        hasChapterBooths && ex.perChapter
+          ? `<div class="ev-ex-foot"><span>Each holomem’s own booth: <b>${fmt(ex.perChapter)}</b> of her badges (≈ ${fmt(ex.perChapter * 10)} event points in her chapter) · the rest, ${fmt(ex.badges - ex.perChapter * exChapters)}, from any chapter</span></div>`
+          : ''
+      }
+      <div class="estimate-note">Each live gives Event Badges = event points ÷ 10 (rounded up), so badges × 10 event points is always enough.${
+        hasChapterBooths
+          ? ' In a Spotlight event each holomem’s chapter pays in her own badges. Her booth sells her Event Memory and the Hexa, and turns her badges into Event Badges (Shared) one for one; those buy everything else in the shared booth.'
+          : ''
+      } Tiers unlock in order: tier 2 opens once tier 1 is sold out. Leftover badges can go on the unlimited items (${sinks.join(', ')}).${
         unverified ? ` ${esc(exTemplate.costNote || 'Costs were read from Joyful Twinkle Night’s shop; this event has the same items and limits in the game data.')}` : ''
       }</div>
     </details>`;
