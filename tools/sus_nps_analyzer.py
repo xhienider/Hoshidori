@@ -35,7 +35,42 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
-from holodori.scores import chart_metadata, load_sus
+import re
+
+from holodori.scores import chart_metadata
+from holodori.scores import load_sus as _holodori_load_sus
+
+# VISION SUS FORMAT 4 (first seen 2026-12-26, Mahou Shoujo☆Magical GOZARU m0382 Easy/Expert,
+# game client 1.3.100): notes can sit on lanes above 13 (seen: e/g/i = 14/16/18). The pinned
+# sonolus-converters 1.3.2 loader drops taps/flicks outside MIN_LANE..MAX_LANE (2..13), which lost
+# 46 Easy and 160 Expert notes. Lanes don't matter for timing or note weights, so for format-4
+# files only, the lane ceiling is lifted while loading (base62 max = 61). Format-2 files are
+# loaded exactly as before. Verified: every m0382 chart then matches its #FULL_COMBO_NOTE_COUNT.
+_SUS_FORMAT_RE = re.compile(r"^#VISION_SUS_FORMAT_VERSION\s+(\S+)", re.M)
+
+
+def sus_format_version(path: str | Path) -> str:
+    m = _SUS_FORMAT_RE.search(Path(path).read_text(encoding="utf-8-sig"))
+    return m.group(1) if m else ""
+
+
+def load_sus(path: str | Path):
+    """holodori.scores.load_sus, with the format-4 lane fix above."""
+    if not sus_format_version(path).startswith("4"):
+        return _holodori_load_sus(path)
+    import sonolus_converters.holodori_sus.loader as _loader
+    saved = _loader.MAX_LANE
+    _loader.MAX_LANE = 61
+    try:
+        return _holodori_load_sus(path)
+    finally:
+        _loader.MAX_LANE = saved
+
+
+def header_full_combo_count(path: str | Path) -> int | None:
+    """#FULL_COMBO_NOTE_COUNT from the chart header (None if absent)."""
+    m = re.search(r"^#FULL_COMBO_NOTE_COUNT\s+(\d+)", Path(path).read_text(encoding="utf-8-sig"), re.M)
+    return int(m.group(1)) if m else None
 
 # PERFECT_PLUS scoreCoefficientPermilMultiply per note type, from LiveNote.json.
 # Matches the site's NOTE_WEIGHTS_PERFECT_PLUS in js/unitEngine.js - keep in sync.

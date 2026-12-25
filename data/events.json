@@ -631,6 +631,46 @@
       ]
     },
     {
+      "id": "marathon_event-normal-012",
+      "name": "Endless Cheers, A World in Bloom",
+      "type": "score_challenge",
+      "start": "2026-12-26",
+      "end": "2027-01-03",
+      "endAt": "2027-01-03T19:00:00+08:00",
+      "chapters": [
+        {
+          "chapter": 1,
+          "holomem": null,
+          "story": null
+        }
+      ],
+      "holomems": [
+        "chr-00001",
+        "chr-00013",
+        "chr-00039"
+      ],
+      "banner": "Starlet's Idol Dreams",
+      "bannerCards": [
+        "card-00001-5-uniq-0101-00",
+        "card-00013-5-uniq-0102-00",
+        "card-00039-5-uniq-0103-00"
+      ],
+      "songIds": [
+        "m0379",
+        "m0380",
+        "m0381",
+        "m0382"
+      ],
+      "memberBonusPercent": 30,
+      "holomemBonusPercent": 30,
+      "verified": false,
+      "inferred": [
+        "start/banner matched by order",
+        "banner cards = 5-star cards new in this dump",
+        "end date ESTIMATED (8-day run, like Untying Snowbound Secrets) - not in game data for score challenges; confirm from the in-game event screen"
+      ]
+    },
+    {
       "id": "marathon_event-normal-007",
       "name": "Neon Sunshine Festival",
       "type": "point_rally",

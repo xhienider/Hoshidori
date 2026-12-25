@@ -73,7 +73,8 @@ try:
     from holodori.scores.metadata import _timeline
 
     sys.path.insert(0, str(Path(__file__).parent))
-    from sus_nps_analyzer import analyze_sus, compute_total_chart_weight  # noqa: E402
+    from sus_nps_analyzer import analyze_sus, compute_total_chart_weight, header_full_combo_count  # noqa: E402
+    from sus_nps_analyzer import load_sus  # noqa: E402,F811 - format-4 aware wrapper
     CHART_DEPS_ERROR = None
 except ImportError as e:  # reported when a chart step is actually needed
     CHART_DEPS_ERROR = e
@@ -154,6 +155,12 @@ def build_note_density(sus_paths_by_difficulty: dict[str, Path]) -> dict:
     for diff, path in sus_paths_by_difficulty.items():
         result = analyze_sus(path)
         total_weight = compute_total_chart_weight(path)
+        # Safety check (added 2026-12-26): parsed notes must equal the chart header's
+        # #FULL_COMBO_NOTE_COUNT, or the parser has dropped notes (see sus_nps_analyzer's
+        # format-4 note). Fail loudly rather than write a short note chart.
+        expected = header_full_combo_count(path)
+        if expected is not None and result["total_notes"] != expected:
+            raise SystemExit(f"{path.name}: parsed {result['total_notes']} notes but the header says {expected} - not writing note density")
         per_second = []
         last_second = max(result["notes_per_second"].keys()) if result["notes_per_second"] else -1
         for sec in range(last_second + 1):

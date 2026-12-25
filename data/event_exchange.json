@@ -35,7 +35,7 @@
   },
   {
    "id": "score-challenge-v1",
-   "events": ["marathon_event-normal-011"],
+   "events": ["marathon_event-normal-011", "marathon_event-normal-012"],
    "verifiedOn": "marathon_event-normal-010",
    "costNote": "Costs were read from Joyful Twinkle Night’s shop. This event has the same items and limits in the game data, plus Soda Pop Coin (20×, 500 for 200 badges, as in Frosty Breaths’ shop).",
    "items": [
