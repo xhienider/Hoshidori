@@ -635,8 +635,8 @@
       "name": "Endless Cheers, A World in Bloom",
       "type": "score_challenge",
       "start": "2026-12-26",
-      "end": "2027-01-03",
-      "endAt": "2027-01-03T19:00:00+08:00",
+      "end": "2027-01-05",
+      "endAt": "2027-01-05T19:00:00+08:00",
       "chapters": [
         {
           "chapter": 1,
@@ -667,7 +667,7 @@
       "inferred": [
         "start/banner matched by order",
         "banner cards = 5-star cards new in this dump",
-        "end date ESTIMATED (8-day run, like Untying Snowbound Secrets) - not in game data for score challenges; confirm from the in-game event screen"
+        "end date not in game data for score challenges - from the in-game event screen (owner, 2026-12-28: ends 5 Jan 2027)"
       ]
     },
     {
