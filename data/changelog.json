@@ -2,6 +2,15 @@
  "version": 1,
  "entries": [
   {
+   "id": "2026-12-29-granted-score-support",
+   "date": "2026-12-29",
+   "title": "Unit Score: Koyori's and Polka's Score Support now matches the game",
+   "items": [
+    "<b>Fixed:</b> Hakui Koyori's “Crafty Prof's Spellbinding Party” and Omaru Polka's “Backlit by the Sparkling Stars” give the other members' active skills Score Support when 2 or more holoX (Koyori) or Gen 5 (Polka) members are in the unit. The Active Skill line used to count that Score Support as if her skill always fired, so it came out about 1–3 points too high. It is now weighted by her activation chance, and matches the game exactly on two real units (66.5% and 74.8% Active Skill). The Special Skill line follows; the Outfit, Passive and Holomem Board lines are not affected.",
+    "Song scores (Max and Auto) are unchanged: they assume every skill fires, so the Score Support applies whenever her skill is on."
+   ]
+  },
+  {
    "id": "2026-12-26-starlet",
    "date": "2026-12-26",
    "title": "New cards, songs and event: Endless Cheers, A World in Bloom",

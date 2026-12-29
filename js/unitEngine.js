@@ -1909,46 +1909,50 @@ function magAt(card, t) {
  * Base-pass Active Skill % - the doc's core formula:
  *   v(t) = Σ_ON(mag(t)*prob) / max(1000, Σ_ON prob), per second
  *   Active = ceil(mean of v(1..200))
+ *
+ * ACTIVE-GRANTED SCORE SUPPORT (Koyori 0124, Polka 0127: "with 2+ X members,
+ * grants Score Support G%"). Confirmed in-game on two units (2026-12-07 Koyori
+ * check #2: 66.5%; 2026-12-20 Polka check #3: 74.8% + Special 43.1%): the grant
+ * is NOT a +G on every skill that is on (that over-shot both by 1+ point). It is
+ * added like an expected value, weighted by the granter's own activation chance:
+ *   X = Σ_granters Σ_{t: granter ON} pK/1000 × G/1000 × v_off(t) / 200
+ *   Active = ceil(mean(v_off) + X)
+ * where v_off(t) is the ordinary grant-free v(t) (the granter's own skill
+ * included) and there is no per-card rounding. The grant does NOT touch the
+ * boosted pass, so the Outfit/Passive/Holomem Board lines are unchanged by it
+ * (owner-confirmed 2026-12-29): callers apportion the boost against
+ * `activeOffPermil`, and Special uses `activePermil` (grant included).
  * @param {ReturnType<typeof extractActiveSkillInputs>} cards
- * @returns {{activePercent:number, perSecond:{t:number, v:number}[], meanRaw:number}}
+ * @returns {{activePermil:number, activePercent:number, activeOffPermil:number, grantPermil:number, perSecond:{t:number, v:number}[], meanRaw:number}}
  */
 export function computeBaseActiveSkillPercent(cards) {
   const { perSecond, meanRaw } = meanOfTimeline(cards);
-  const activePermil = Math.ceil(meanRaw);
-  return { activePermil, activePercent: activePermil / 10, perSecond, meanRaw };
+  let grantSum = 0;
+  for (const g of cards) {
+    if (!(g.grantPermil > 0)) continue;
+    for (const { t, v } of perSecond) {
+      if (isActiveOnAt(g, t)) grantSum += (g.probPermil / 1000) * (g.grantPermil / 1000) * v;
+    }
+  }
+  const grantPermil = grantSum / UNIT_SCORE_TIMELINE_SECONDS;
+  const activePermil = Math.ceil(meanRaw + grantPermil);
+  const activeOffPermil = Math.ceil(meanRaw);
+  return { activePermil, activePercent: activePermil / 10, activeOffPermil, grantPermil, perSecond, meanRaw };
 }
 
 /** Shared v(t)-over-200-seconds core, used by both the base and boosted
- *  passes - identical formula, just fed different (mag,prob,cooldown) sets. */
+ *  passes - identical formula, just fed different (mag,prob,cooldown) sets.
+ *  Grant-free: active-granted Score Support is added afterwards by
+ *  computeBaseActiveSkillPercent. */
 function meanOfTimeline(cards) {
   const perSecond = [];
   let sum = 0;
-  const granters = cards.filter((c) => c.grantPermil > 0);
   for (let t = 1; t <= UNIT_SCORE_TIMELINE_SECONDS; t++) {
     let sumMagProb = 0;
     let sumProb = 0;
-    // ACTIVE-GRANTED SCORE SUPPORT (Koyori 0124, working model 2026-12-06,
-    // user's call until proven in-game): a granter's +G applies only in the
-    // seconds its own skill is ON, to EVERY card ON then - its own skill too
-    // (user's call 2026-12-06).
-    //   base pass:    mag' = ceil(mag * (1000 + G) / 1000)
-    //   boosted pass: mag' = ceil(mag * (1000 + E + G) / 1000)  (added to E)
-    // Same ceil rounding as E. With no granter ON, nothing changes.
-    let grantOn = 0;
-    for (const g of granters) if (isActiveOnAt(g, t)) grantOn += g.grantPermil;
     for (const c of cards) {
       if (!isActiveOnAt(c, t)) continue;
-      const G = grantOn; // applies to every ON card, the granter's own skill included
-      let mag = magAt(c, t);
-      if (G > 0) {
-        if (c.boostE != null) {
-          const m0 = c.comboOnsetT != null && t >= c.comboOnsetT ? c.baseEnhancedMagPermil : c.baseMagPermil;
-          mag = Math.ceil((m0 * (1000 + c.boostE + G)) / 1000);
-        } else {
-          mag = Math.ceil((mag * (1000 + G)) / 1000);
-        }
-      }
-      sumMagProb += mag * c.probPermil;
+      sumMagProb += magAt(c, t) * c.probPermil;
       sumProb += c.probPermil;
     }
     const v = sumMagProb / Math.max(1000, sumProb);
@@ -1995,11 +1999,9 @@ export function computeBoostedActiveSkillPercent(baseCards, scoreSupportPercent,
       probPermil: Math.min(1000, Math.ceil((c.probPermil * (1000 + probUp)) / 1000)), // capped at 100%
       cooldown: (c.cooldown * 1000) / (1000 + shorten),
       duration: c.duration,
-      // kept for the window-gated active-granted Score Support (meanOfTimeline)
       boostE: E,
       baseMagPermil: c.magPermil,
     };
-    if (c.grantPermil > 0) boosted.grantPermil = c.grantPermil;
     // "the same time-gated magnitude feeds the boosted pass" - the combo-gate
     // onset still applies here, with E boosting whichever of base/enhanced is
     // active at that second.
@@ -2212,8 +2214,10 @@ export function simulateActiveTimeline({
       }
     }
 
-    // Window-gated active-granted Score Support (Koyori 0124): +G% to every
-    // active member (the granter included) in the seconds the granter's skill is ON.
+    // Window-gated active-granted Score Support (Koyori 0124, Polka 0127): when the
+    // granter's skill is ON (this timeline assumes every skill fires), +G% to every
+    // active member, the granter included. (The Unit Score instead weights the grant
+    // by the granter's activation chance - see computeBaseActiveSkillPercent.)
     const isOn = (a) => (a.coolTimeSeconds && a.effectDurationSeconds ? t >= a.coolTimeSeconds && t % a.coolTimeSeconds < a.effectDurationSeconds : false);
     let grantOn = 0;
     for (const a of activeResults) if (a.grantScoreSupportPercent > 0 && a.activationConditionMet !== false && isOn(a)) grantOn += a.grantScoreSupportPercent;

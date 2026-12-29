@@ -4304,8 +4304,9 @@ function computeUnitScoreBreakdown(computed, opts = {}) {
 
   const eOutfit = computeLeaderScoreSupport(result.leader); // percent
   const ePassive = computeScoreSupport(result.passives); // percent
-  // (Active-granted Score Support is part of the Active Skill line itself:
-  // it is applied inside both passes, so it is not a quota here.)
+  // (Active-granted Score Support is part of the Active Skill line only:
+  // computeBaseActiveSkillPercent adds it to the base pass; the boosted pass
+  // and so Outfit/Passive/Board ignore it. Not a quota here.)
   const eBoard = combinedBonuses.scoreSupportPermil; // permil (per computeBoardBonuses) - red-leader nodes only, no yellow folded in
   const probUp = combinedBonuses.activationProbabilityPermil;
   const shorten = combinedBonuses.cooldownShortenPermil;
@@ -4328,7 +4329,8 @@ function computeUnitScoreBreakdown(computed, opts = {}) {
   let boardPermil = 0;
   if (N > 0) {
     const nonSpecialTotal = boostedResult.boostedPermil + (N - 1);
-    const boost = Math.max(0, nonSpecialTotal - activeResult.activePermil);
+    // against the grant-free Active, so an active-granted Score Support doesn't move these lines
+    const boost = Math.max(0, nonSpecialTotal - activeResult.activeOffPermil);
     [outfitPermil, passivePermil, boardPermil] = adamsApportionment([quotas.qOutfit, quotas.qPassive, quotas.qBoard], boost);
     // TEMPORARY DEBUG - remove once the Board_base discrepancy is resolved.
     if (!opts.quiet) console.log('[UnitScore debug]', {
